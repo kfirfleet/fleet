@@ -303,10 +303,12 @@ function svcForm(vid){
  <label>סוג טיפול<select name="type" required><option value="" selected disabled>בחרו סוג טיפול</option>${Object.entries(TYPES).map(([k,t])=>`<option value="${k}">${t}</option>`).join('')}</select></label>
  <div class="more" hidden>
  <input type="hidden" name="manual" value=""><input type="hidden" name="uploaded" value="">
+ <p class="note">חשבונית של כמה עמודים? מצלמים את הראשון, ואז "צילום עמוד נוסף". הכול נשמר כקובץ אחד.</p>
  <p class="note">${m?'מצלמים חשבונית או בוחרים קובץ (תמונה או PDF), והאתר ינסה לקרוא ממנו את הפרטים, או לוחצים "מילוי ידני" ומזינים בעצמכם.':'מצלמים את החשבונית או בוחרים קובץ (תמונה או PDF), והאתר קורא ממנו לבד את התאריך, הסכום, המוסך והק"מ.'}</p>
  ${m?'<button type="button" class="btn ghost sm" data-a="svcman">מילוי ידני</button>':''}
  <label>צילום חשבונית${m?' (אופציונלי)':''}<input type="file" name="receipt" accept="image/*" capture="environment"></label>
- <label>או בחירת קובץ מהמכשיר (תמונה או PDF)<input type="file" name="receipt2" accept="image/*,application/pdf,.pdf"></label>
+ <label>או בחירת קובץ מהמכשיר (תמונה או PDF, אפשר כמה תמונות)<input type="file" name="receipt2" accept="image/*,application/pdf,.pdf" multiple></label>
+ <div class="pgs" hidden><p class="note docok pgtxt"></p><div class="row"><button type="button" class="btn sm" data-a="pgadd">צילום עמוד נוסף</button><button type="button" class="btn ghost sm" data-a="pgclr">התחלה מחדש</button></div></div>
  <p class="svcmsg warn" role="alert" hidden></p>
  <div class="manual" hidden>
  <label>תאריך<input type="date" name="date" value="${today()}"></label>
@@ -1535,13 +1537,48 @@ function shrink(file,max=1600){
    const k=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement('canvas');
    c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
    c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
-   c.toBlob(b=>b?ok(b):no(new Error('blob')),'image/jpeg',0.8);
+   c.toBlob(b=>{if(!b)return no(new Error('blob'));b.w=c.width;b.h=c.height;ok(b)},'image/jpeg',0.8);
   };
   img.onerror=()=>{URL.revokeObjectURL(u);no(new Error('img'))};
   img.src=u;
  });
 }
-const PDFMAX=4e6;
+const PDFMAX=4e6,PGMAX=10;
+// PDF פשוט מכמה תמונות JPEG, עמוד לכל תמונה ברוחב A4, בלי ספריות
+async function jpgsToPdf(imgs){
+ const enc=new TextEncoder(),parts=[],offs=[];let len=0;
+ const put=x=>{const b=typeof x==='string'?enc.encode(x):x;parts.push(b);len+=b.length};
+ const obj=(n,body)=>{offs[n]=len;put(`${n} 0 obj\n`);body();put('\nendobj\n')};
+ const n=imgs.length,kids=imgs.map((_,i)=>`${3+i*3} 0 R`).join(' ');
+ put('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+ obj(1,()=>put('<< /Type /Catalog /Pages 2 0 R >>'));
+ obj(2,()=>put(`<< /Type /Pages /Kids [${kids}] /Count ${n} >>`));
+ for(let i=0;i<n;i++){
+  const im=imgs[i],data=new Uint8Array(await im.arrayBuffer()),W=595,H=Math.round(595*im.h/im.w),pg=3+i*3;
+  const cs=`q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  obj(pg,()=>put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${pg+1} 0 R >> >> /Contents ${pg+2} 0 R >>`));
+  obj(pg+1,()=>{put(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>\nstream\n`);put(data);put('\nendstream')});
+  obj(pg+2,()=>put(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
+ }
+ const total=2+n*3,xref=len;
+ put(`xref\n0 ${total+1}\n0000000000 65535 f \n`+Array.from({length:total},(_,k)=>String(offs[k+1]).padStart(10,'0')+' 00000 n \n').join(''));
+ put(`trailer\n<< /Size ${total+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+ return new Blob(parts,{type:'application/pdf'});
+}
+// עמודי החשבונית בטופס: תמונה אחת נשמרת כתמונה, כמה תמונות נשמרות כ-PDF אחד
+async function pagesBlob(files){
+ if(files.length===1)return shrink(files[0]);
+ for(const max of[1600,1300,1000]){
+  const imgs=[];for(const x of files)imgs.push(await shrink(x,max));
+  const pdf=await jpgsToPdf(imgs);if(pdf.size<=PDFMAX*0.95)return pdf;
+ }
+ throw new Error('pdfbig');
+}
+function drawPages(f){
+ const P=f._pages||[],box=f.querySelector('.pgs');if(!box)return;
+ box.hidden=!P.length;f.querySelector('.pgtxt').textContent=P.length===1?'צורף עמוד 1. יש עוד עמוד? לחצו "צילום עמוד נוסף".':`צורפו ${P.length} עמודים. הם יישמרו כקובץ PDF אחד.`;
+ f.querySelector('[data-a="pgadd"]').hidden=P.length>=PGMAX;
+}
 const isPdf=f=>!!f&&(f.type==='application/pdf'||/\.pdf$/i.test(f.name||''));
 async function prepFile(file,max,pdfMax=PDFMAX){
  if(isPdf(file)){
@@ -1603,10 +1640,12 @@ const H={
  async km(o){const v=byId(o.vid);if(v&&+o.km>v.km+JUMP)return[0,jumpMsg()];const{error}=await sb.from('km_updates').insert({vehicle_id:o.vid,km:+o.km});if(!error)notifyMgr('km',o.vid);return res(error,'הק"מ עודכן')},
  async svc(o,f){
   const m=me.role==='manager',v=byId(o.vid),manual=o.manual==='1';
-  const rf=o.receipt&&o.receipt.size?o.receipt:(o.receipt2&&o.receipt2.size?o.receipt2:null);
+  const P=f._pages||[],usePg=P.length&&f._pgNew;
+  const rf=usePg?null:o.receipt&&o.receipt.size?o.receipt:(o.receipt2&&o.receipt2.size?o.receipt2:null);
   let path=o.uploaded||null,blob=null;
-  if(rf){
-   try{blob=await prepFile(rf)}catch(e){console.error(e);return[0,fmsg(e)]}
+  if(rf||usePg){
+   if(usePg)f.querySelector('button:not([type="button"])').textContent=P.length>1?'מכין קובץ מהעמודים...':'מכין את התמונה...';
+   try{blob=usePg?await pagesBlob(P):await prepFile(rf)}catch(e){console.error(e);return[0,e&&e.message==='pdfbig'&&usePg?'העמודים גדולים מדי יחד. נסו פחות עמודים.':fmsg(e)]}
    if(path){sb.storage.from('invoices').remove([path]).catch(()=>{});path=null;f.elements.uploaded.value=''}
   }
   if(!blob&&!path){
@@ -1618,7 +1657,7 @@ const H={
    const p=`${o.vid}/${crypto.randomUUID()}.${fext(blob)}`;
    const{error:ue}=await sb.storage.from('invoices').upload(p,blob,{contentType:blob.type||'image/jpeg'});
    if(ue){console.error(ue);return[0,upMsg(ue,blob,'חשבונית')]}
-   path=p;f.elements.uploaded.value=p;f.elements.receipt.value='';f.elements.receipt2.value='';
+   path=p;f.elements.uploaded.value=p;f.elements.receipt.value='';f.elements.receipt2.value='';f._pgNew=false;
   }
   if(!manual){
    if(!blob){svcManual(f,null,'לא הצלחנו לקרוא את החשבונית. מלאו את הפרטים ושמרו.');return[0,'']}
@@ -1812,6 +1851,8 @@ document.addEventListener('click',async e=>{
   if(error||!data||!data.ok){toast(PUSH_SETUP,4000);return}
   toast(data.drivers===0?'כל הנהגים עדכנו ק"מ, אין למי לשלוח':`נשלחו ${data.sent} התראות. בלי התראות פעילות: ${data.noPush.length?data.noPush.join(', '):'אין'}`,6000);
  }
+ if(a==='pgadd'){const f=b.closest('form');f.elements.receipt.click();return}
+ if(a==='pgclr'){const f=b.closest('form');f._pages=[];f._pgNew=false;drawPages(f);return}
  if(a==='svcman'){const f=b.closest('form');svcManual(f,null,'');b.hidden=true}
  if(a==='svcedit'){
   const s=D.services.find(x=>x.id===b.dataset.id);if(!s)return;
@@ -1981,6 +2022,14 @@ document.addEventListener('change',async e=>{
  const t=e.target;if(!(t.matches&&t.matches('form[data-f="exp"] input[type="file"]'))||!t.files||!t.files[0])return;
  const f=t.form,file=t.files[0],other=t.name==='doc'?f.elements.doc2:f.elements.doc;if(other)other.value='';
  await docRun(f,()=>prepFile(file),'file');
+});
+document.addEventListener('change',e=>{
+ const t=e.target;if(!(t.matches&&t.matches('form[data-f="svc"] input[type="file"]'))||!t.files||!t.files.length)return;
+ const f=t.form,fs=[...t.files];
+ if(fs.some(isPdf)){f._pages=[];f._pgNew=false;const o=f.elements[t.name==='receipt'?'receipt2':'receipt'];if(o)o.value='';drawPages(f);return}
+ const P=f._pages||(f._pages=[]);
+ for(const x of fs){if(P.length>=PGMAX){toast(`אפשר עד ${PGMAX} עמודים`);break}P.push(x)}
+ f._pgNew=true;f.elements.receipt.value='';f.elements.receipt2.value='';drawPages(f);
 });
 document.addEventListener('change',e=>{const t=e.target;if(t.matches&&t.matches('form[data-f="svc"] select[name="type"]')){const m=t.form.querySelector('.more');if(m)m.hidden=!t.value}});
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEv=e;drawInst()});
