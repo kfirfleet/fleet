@@ -134,7 +134,13 @@ function showLogin(){
 }
 
 // מרווח הטיפול של רכב: ערך מיוחד לרכב אם נקבע, אחרת הכלל הכללי
-const ivOf=v=>({km:v.service_interval_km||D.settings.service_interval_km,months:v.service_interval_months||D.settings.service_interval_months,own:!!(v.service_interval_km||v.service_interval_months)});
+// רכב שנמדד בשעות מנוע (למשל ריינג'ר): המונה נשמר באותו שדה km, רק התוויות והברירות שונות
+const isH=v=>!!v&&v.meter==='hours';
+const U=v=>isH(v)?'שעות':'ק"מ';
+const staleTxt=v=>isH(v)?'שעות מנוע לא עודכנו':'ק"מ לא עודכן';
+const hasMeter=()=>D.vehicles.length>0&&('meter' in D.vehicles[0]);
+const HOURS_IV=100;
+const ivOf=v=>({km:v.service_interval_km||(isH(v)?HOURS_IV:D.settings.service_interval_km),months:v.service_interval_months||D.settings.service_interval_months,own:!!(v.service_interval_km||v.service_interval_months)});
 function svcStatus(v){
  const last=D.services.filter(s=>s.vehicle_id===v.id&&s.type==='periodic').sort((a,b)=>b.km-a.km)[0];
  if(!last){
@@ -142,16 +148,16 @@ function svcStatus(v){
   const k=ivOf(v).km,plain='אין טיפול תקופתי רשום';
   if(!(k>0)||!(v.km>=0))return{lvl:1,txt:plain,plain};
   const left=(k-v.km%k)%k;
-  return{lvl:1,plain,est:true,txt:left===0?'אין טיפול רשום. לפי המרווח, הגיע הזמן לטיפול':`אין טיפול רשום. לפי המרווח, טיפול בעוד כ-${fmt(left)} ק"מ`,short:left===0?'הגיע זמן טיפול (הערכה)':`טיפול בעוד כ-${fmt(left)} ק"מ (הערכה)`};
+  return{lvl:1,plain,est:true,txt:left===0?'אין טיפול רשום. לפי המרווח, הגיע הזמן לטיפול':`אין טיפול רשום. לפי המרווח, טיפול בעוד כ-${fmt(left)} ${U(v)}`,short:left===0?'הגיע זמן טיפול (הערכה)':`טיפול בעוד כ-${fmt(left)} ${U(v)} (הערכה)`};
  }
  const iv=ivOf(v);
  const left=last.km+iv.km-v.km;
  const due=new Date(last.service_date);due.setMonth(due.getMonth()+iv.months);
  const days=Math.round((due-Date.now())/DAY);
- if(left<=0)return{lvl:2,txt:`טיפול באיחור של ${fmt(-left)} ק"מ`};
+ if(left<=0)return{lvl:2,txt:`טיפול באיחור של ${fmt(-left)} ${U(v)}`};
  if(days<=0)return{lvl:2,txt:`טיפול באיחור של ${-days} ימים`};
- if(left<=1000||days<=30)return{lvl:1,txt:`טיפול בעוד ${fmt(left)} ק"מ או ${days} ימים`};
- return{lvl:0,txt:`טיפול בעוד ${fmt(left)} ק"מ`};
+ if(left<=(isH(v)?10:1000)||days<=30)return{lvl:1,txt:`טיפול בעוד ${fmt(left)} ${U(v)} או ${days} ימים`};
+ return{lvl:0,txt:`טיפול בעוד ${fmt(left)} ${U(v)}`};
 }
 const hasAge=()=>D.vehicles.length>0&&('min_driver_age' in D.vehicles[0]);
 const ageTxt=v=>v.min_driver_age?`נהיגה מגיל ${v.min_driver_age}`:'';
@@ -300,7 +306,7 @@ function attention(){
   if(s.lvl)items.push({lvl:s.lvl,txt:s.txt});
   docs(v).forEach(x=>items.push(x));
   const stale=age>=REM_DAYS;
-  if(stale)items.push({lvl:1,txt:`ק"מ לא עודכן ${age} ימים`});
+  if(stale)items.push({lvl:1,txt:`${staleTxt(v)} ${age} ימים`});
   return{v,items,age,stale,lvl:Math.max(0,...items.map(i=>i.lvl))};
  }).filter(x=>x.items.length).sort((a,b)=>b.lvl-a.lvl||b.age-a.age);
 }
@@ -334,7 +340,7 @@ function svcForm(vid){
  <p class="svcmsg warn" role="alert" hidden></p>
  <div class="manual" hidden>
  <label>תאריך<input type="date" name="date" value="${today()}"></label>
- <label>ק"מ בטיפול<input type="number" name="km" min="0"></label>
+ <label>${vid&&isH(byId(vid))?'שעות מנוע בטיפול':'ק"מ בטיפול'}<input type="number" name="km" min="0"></label>
  <label>עלות (₪)<input type="number" name="cost" min="0" step="any"></label>
  <label>מוסך<input name="garage"></label>
  </div>
@@ -349,7 +355,7 @@ function svcTable(list){
  ||`<tr><td colspan="${m?8:7}">עוד לא נרשמו טיפולים</td></tr>`}</table></div>`;
 }
 function svcList(l,showVeh,empty,ro){
- return `<div class="card list">${l.map(s=>{const v=byId(s.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(s.service_date)}${showVeh?' · '+vname(v):''}<br><small>${TYPES[s.type]||esc(s.type)}${s.garage?' · '+esc(s.garage):''} · ${fmt(s.km)} ק"מ</small></span><span class="tags"><b>₪${fmt(s.cost)}</b>${ro?'':editBtn(s)}${s.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">קבלה</button>`:''}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו טיפולים'}</div>`}</div>`;
+ return `<div class="card list">${l.map(s=>{const v=byId(s.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(s.service_date)}${showVeh?' · '+vname(v):''}<br><small>${TYPES[s.type]||esc(s.type)}${s.garage?' · '+esc(s.garage):''} · ${fmt(s.km)} ${U(v)}</small></span><span class="tags"><b>₪${fmt(s.cost)}</b>${ro?'':editBtn(s)}${s.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">קבלה</button>`:''}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו טיפולים'}</div>`}</div>`;
 }
 const ySvcs=y=>D.services.filter(s=>new Date(s.service_date).getFullYear()===y);
 const EXP={insurance:'ביטוח',test:'טסט'};
@@ -429,11 +435,12 @@ function repRows(){
   let nd='';if(per){const d=new Date(per.service_date);d.setUTCMonth(d.getUTCMonth()+iv.months);nd=d.toISOString().slice(0,10)}
   const te=docState(v.test_date),ie=docState(v.insurance_date),T=(c,s,l)=>({c,s:s===undefined?String(c??''):s,l:l||0});
   const driver=(D.profiles.find(p=>p.id===v.driver_id)||{}).full_name||'לא משויך';
-  return[T(v.plate),T(v.model),T(v.year||''),T(driver),T(v.km,fmt(v.km)),
+  const N=n=>isH(v)?T(`${n} שעות`,`${fmt(n)} שעות`):T(n,fmt(n));
+  return[T(v.plate),T(v.model),T(v.year||''),T(driver),N(v.km),
    T(t.length?dmy(new Date(Math.max(...t)).toISOString()):''),
-   T(per?dmy(per.service_date):'',per?dmy(per.service_date):'—'),T(per?per.km:'',per?fmt(per.km):'—'),
-   T(per?per.km+iv.km:'',per?fmt(per.km+iv.km):'—'),T(dmy(nd),nd?dmy(nd):'—'),
-   T(`כל ${iv.km} ק"מ או ${iv.months} חודשים${iv.own?' (מיוחד לרכב)':''}`,`כל ${fmt(iv.km)} ק"מ או ${iv.months} חודשים${iv.own?' (מיוחד לרכב)':''}`),
+   T(per?dmy(per.service_date):'',per?dmy(per.service_date):'—'),per?N(per.km):T('','—'),
+   per?N(per.km+iv.km):T('','—'),T(dmy(nd),nd?dmy(nd):'—'),
+   T(`כל ${iv.km} ${U(v)} או ${iv.months} חודשים${iv.own?' (מיוחד לרכב)':''}`,`כל ${fmt(iv.km)} ${U(v)} או ${iv.months} חודשים${iv.own?' (מיוחד לרכב)':''}`),
    T(st.plain||st.txt,st.plain||st.txt,st.lvl),
    T(dmy(v.test_date),v.test_date?dmy(v.test_date):'—'),T(te.t,te.t,te.l),
    T(dmy(v.insurance_date),v.insurance_date?dmy(v.insurance_date):'—'),T(ie.t,ie.t,ie.l)];
@@ -494,7 +501,7 @@ function viewDash(){
  const rows=at.map(x=>{
   const p=dr(x.v.driver_id),w=!vw&&x.stale&&p.phone?waLink(p.phone,p.full_name||''):'';
   return `<div class="row"><button type="button" class="rowlink" data-a="veh" data-id="${x.v.id}"><b>${vname(x.v)}</b><small>${drv(x.v.driver_id)}</small></button><span class="tags">${x.items.map(i=>`<span class="b ${cls(i.lvl)}">${i.txt}</span>`).join('')}${w?`<a class="btn sm" href="${w}" target="_blank" rel="noopener">שלח תזכורת</a>`:''}</span></div>`}).join('');
- const cards=D.vehicles.map(v=>{const s=svcStatus(v);return `<button type="button" class="card vcard" data-a="veh" data-id="${v.id}"><b>${esc(v.model)}</b><small>${esc(v.plate)}</small><small>${drv(v.driver_id)}</small><span class="vkm">${fmt(v.km)} ק"מ</span><span class="tags"><span class="b ${cls(s.lvl)}">${s.short||s.txt}</span>${docs(v).map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}</span></button>`}).join('');
+ const cards=D.vehicles.map(v=>{const s=svcStatus(v);return `<button type="button" class="card vcard" data-a="veh" data-id="${v.id}"><b>${esc(v.model)}</b><small>${esc(v.plate)}</small><small>${drv(v.driver_id)}</small><span class="vkm">${fmt(v.km)} ${U(v)}</span><span class="tags"><span class="b ${cls(s.lvl)}">${s.short||s.txt}</span>${docs(v).map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}</span></button>`}).join('');
  return `<div class="stats"><div class="card"><small>כלי רכב</small><b>${D.vehicles.length}</b></div><button type="button" class="card stat-link" data-a="attn" aria-expanded="${ui.att?'true':'false'}"><small>דורשים תשומת לב</small><b>${at.length}</b><small>${ui.att?'לחיצה לסגירה':'לחיצה לפתיחה'}</small></button>${vw?'<div class="card" style="grid-column:1/-1">':'<button type="button" class="card stat-link" data-a="costyear" style="grid-column:1/-1">'}<small>הוצאות השנה</small><b>₪${fmt(cost)}</b><small>טיפולים ₪${fmt(yS)}${D.exp!==null?` · ביטוח ₪${fmt(yI)} · טסט ₪${fmt(yT)}`:''}${gN&&!vw?`<br>${gN===1?'תשלום אחד ממתין':gN+' תשלומים ממתינים'} לבדיקה`:''}${vw?'':'<br>לחיצה לפירוט'}</small>${vw?'</div>':'</button>'}</div>
  ${ui.att?`<h2>דורש תשומת לב</h2>${at.length?`<div class="card list">${rows}</div>`:'<div class="card">הכול תקין, אין התראות פתוחות</div>'}`:''}
  <h2>הצי <small>(לחיצה על רכב פותחת את כל הפרטים עליו)</small></h2>${cards?`<div class="fleet">${cards}</div>`:'<div class="card">עוד לא נוספו רכבים</div>'}
@@ -502,11 +509,11 @@ function viewDash(){
 }
 function ivBox(v){
  const g=D.settings,iv=ivOf(v);
- const sum=`מרווח טיפול: כל ${fmt(iv.km)} ק"מ או ${iv.months} חודשים${iv.own?' (מיוחד לרכב)':' (הכלל הכללי)'}`;
+ const sum=`מרווח טיפול: כל ${fmt(iv.km)} ${U(v)} או ${iv.months} חודשים${iv.own?' (מיוחד לרכב)':isH(v)?' (ברירת המחדל לשעות מנוע)':' (הכלל הכללי)'}`;
  if(!('service_interval_km' in v))return `<details><summary>${sum}</summary><p class="note" style="padding-bottom:12px">כדי לקבוע מרווח שונה לכל רכב צריך להריץ פקודה אחת ב-Supabase. ההוראות במדריך, תחת "מרווח טיפול לכל רכב".</p></details>`;
  return `<details><summary>${sum}</summary><form class="form" data-f="vint" style="padding-bottom:12px"><input type="hidden" name="vid" value="${v.id}">
  <p class="note">הטיפול הבא מחושב לפי המרווח הזה. שדה ריק משתמש בכלל הכללי (כל ${fmt(g.service_interval_km)} ק"מ או ${g.service_interval_months} חודשים, ניתן לשינוי ב-ניהול ← הגדרות).</p>
- <label>כל כמה ק"מ<input type="number" name="km" min="1000" step="1" value="${v.service_interval_km||''}" placeholder="${g.service_interval_km}"></label>
+ <label>כל כמה ${U(v)}<input type="number" name="km" min="${isH(v)?1:1000}" step="1" value="${v.service_interval_km||''}" placeholder="${isH(v)?HOURS_IV:g.service_interval_km}"></label>
  <label>או כל כמה חודשים<input type="number" name="months" min="1" step="1" value="${v.service_interval_months||''}" placeholder="${g.service_interval_months}"></label>
  <button class="btn">שמירת מרווח</button></form></details>`;
 }
@@ -522,6 +529,7 @@ function vedBox(v){
  <label>שנה<input type="number" name="year" min="1950" max="2035" value="${v.year||''}"></label>
  <label>תוקף טסט<input type="date" name="test" value="${esc(v.test_date||'')}"></label>
  <label>תוקף ביטוח<input type="date" name="ins" value="${esc(v.insurance_date||'')}"></label>
+ ${hasMeter()?`<label>מדידה לפי<select name="meter"><option value="km"${isH(v)?'':' selected'}>קילומטרים (ק"מ)</option><option value="hours"${isH(v)?' selected':''}>שעות מנוע (למשל ריינג'ר)</option></select></label>`:''}
  ${hasAge()?`<label>נהיגה מגיל (לפי הפוליסה)<input type="number" name="age" min="16" max="99" value="${v.min_driver_age||''}"></label><label>תנאי נהיגה (לפי הפוליסה)<input name="rule" maxlength="80" value="${esc(v.driver_rule||'')}"></label>`:''}
  <p class="note">כדי להסיר תאריך מוחקים אותו ושומרים. מספר רישוי חדש יופיע גם בחשבוניות הבאות שיישלחו להנהלת החשבונות.</p>
  <button class="btn">שמירת פרטי הרכב</button></form></details>`;
@@ -535,10 +543,10 @@ function viewVehRO(v){
  const stale=!!v.driver_id&&age>=REM_DAYS;
  return `<button type="button" class="btn ghost sm" data-a="back">‹ חזרה לסקירה</button>
  <div class="card" style="margin-top:12px"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}${ageTxt(v)?' · <b>'+ageTxt(v)+'</b>':''}</small>${v.driver_rule?`<br><small>תנאי נהיגה לפי הפוליסה: ${esc(v.driver_rule)}</small>`:''}
- <div class="odo">${digits}<small>ק"מ</small></div>
- <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}${stale?`<span class="b warn">ק"מ לא עודכן ${age} ימים</span>`:''}</div></div>
+ <div class="odo">${digits}<small>${U(v)}</small></div>
+ <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}${stale?`<span class="b warn">${staleTxt(v)} ${age} ימים</span>`:''}</div></div>
  <div class="card list"><div class="row"><span>נהג</span><span class="tags"><b>${p?esc(p.full_name||''):'לא משויך'}</b>${p&&p.phone?`<a class="btn ghost sm" href="tel:${esc(p.phone)}">התקשרות</a>`:''}</span></div>
- <div class="row"><span>מרווח טיפול</span><small>כל ${fmt(iv.km)} ק"מ או ${iv.months} חודשים</small></div></div>
+ <div class="row"><span>מרווח טיפול</span><small>כל ${fmt(iv.km)} ${U(v)} או ${iv.months} חודשים</small></div></div>
  <div class="stats"><div class="card"><small>הוצאות השנה</small><b>₪${fmt(yS+yI+yT)}</b><small>טיפולים ₪${fmt(yS)}${D.exp!==null?` · ביטוח ₪${fmt(yI)} · טסט ₪${fmt(yT)}`:''}</small></div><div class="card"><small>סך כל ההוצאות</small><b>₪${fmt(sum(svs)+sumA(exs,'amount'))}</b></div></div>
  ${D.exp!==null?`<h2>ביטוח וטסט</h2>${expList(exs,false,'',true)}`:''}
  <h2>היסטוריית טיפולים</h2>${svcList(svs,false,'',true)}`;
@@ -553,8 +561,8 @@ function viewVeh(v){
  const opts=drvOpts(v.driver_id);
  return `<button type="button" class="btn ghost sm" data-a="back">‹ חזרה לסקירה</button>
  <div class="card" style="margin-top:12px"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}${ageTxt(v)?' · <b>'+ageTxt(v)+'</b>':''}</small>${v.driver_rule?`<br><small>תנאי נהיגה לפי הפוליסה: ${esc(v.driver_rule)}</small>`:''}${hasAge()&&!v.min_driver_age&&!v.driver_rule&&polDocs(v).length?`<br><button type="button" class="btn ghost sm" data-a="ageread" data-id="${v.id}">קריאת גיל נהיגה מהפוליסה</button>`:''}
- <div class="odo">${digits}<small>ק"מ</small></div>
- <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}${stale?`<span class="b warn">ק"מ לא עודכן ${age} ימים</span>`:''}</div></div>
+ <div class="odo">${digits}<small>${U(v)}</small></div>
+ <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}${stale?`<span class="b warn">${staleTxt(v)} ${age} ימים</span>`:''}</div></div>
  <div class="card list"><div class="row"><span>נהג</span><select data-assign="${v.id}" aria-label="נהג">${opts}</select></div>${p&&(p.phone||w)?`<div class="row"><span><small>${esc(p.phone||'')}</small></span><span class="tags">${p.phone?`<a class="btn ghost sm" href="tel:${esc(p.phone)}">התקשרות</a>`:''}${w?`<a class="btn sm" href="${w}" target="_blank" rel="noopener">שלח תזכורת לק"מ</a>`:''}</span></div>`:''}</div>
  <div class="stats"><div class="card"><small>הוצאות השנה</small><b>₪${fmt(yS+yI+yT)}</b><small>טיפולים ₪${fmt(yS)} · ביטוח ₪${fmt(yI)} · טסט ₪${fmt(yT)}</small></div><div class="card"><small>סך כל ההוצאות</small><b>₪${fmt(sum(svs)+sumA(exs,'amount'))}</b></div></div>
  ${ivBox(v)}
@@ -563,7 +571,7 @@ function viewVeh(v){
  ${svcForm(v.id)}<h2>היסטוריית טיפולים</h2>${svcList(svs,false)}
  ${licBox(v)}
  ${ctrBox(v)}
- <details><summary>תיקון קילומטראז'</summary><form class="form" data-f="kmfix" style="padding-bottom:12px"><input type="hidden" name="vid" value="${v.id}"><label>ק"מ חדש<input type="number" name="km" min="0" value="${v.km}" required></label><button class="btn">עדכון ק"מ</button></form></details>`;
+ <details><summary>${isH(v)?'תיקון שעות מנוע':"תיקון קילומטראז'"}</summary><form class="form" data-f="kmfix" style="padding-bottom:12px"><input type="hidden" name="vid" value="${v.id}"><label>${isH(v)?'שעות מנוע':'ק"מ חדש'}<input type="number" name="km" min="0" value="${v.km}" required></label><button class="btn">עדכון ק"מ</button></form></details>`;
 }
 function licRow(v){
  return `<div class="row"><span>${vname(v)}<br><small>${v.license_path?'הועלה ב-'+fd(v.license_at):'עוד לא הועלה'}</small></span><span class="tags">${v.license_path?`<button class="btn sm" data-a="rc" data-p="${esc(v.license_path)}">צפייה</button>`:''}<label class="btn ghost sm filebtn">${v.license_path?'החלפה':'העלאה'}<input type="file" accept="image/*" data-lic="${v.id}"></label></span></div>`;
@@ -596,7 +604,7 @@ function viewManage(){
  <label>ק"מ נוכחי<input type="number" name="km" min="0" required></label><label>תוקף טסט<input type="date" name="test"></label><label>תוקף ביטוח<input type="date" name="ins"></label><button class="btn">הוספת רכב</button></form></details>
  <h2 id="sec-assign">שיוך נהגים לרכבים</h2><div class="card list">${D.vehicles.map(v=>`<div class="row"><span>${vname(v)}</span><select data-assign="${v.id}">${opts(v.driver_id)}</select></div>`).join('')||'עוד אין רכבים'}</div>
  ${licBox()}
- <details id="sec-kmfix" style="margin-top:12px"><summary>עריכת ק"מ לרכב</summary><form class="form" data-f="kmfix" style="padding-bottom:12px"><label>רכב<select name="vid">${D.vehicles.map(v=>`<option value="${v.id}">${vname(v)} · ${fmt(v.km)} ק"מ</option>`).join('')}</select></label><label>ק"מ חדש<input type="number" name="km" min="0" required></label><button class="btn">עדכון ק"מ</button></form></details>`;
+ <details id="sec-kmfix" style="margin-top:12px"><summary>עריכת ק"מ לרכב</summary><form class="form" data-f="kmfix" style="padding-bottom:12px"><label>רכב<select name="vid">${D.vehicles.map(v=>`<option value="${v.id}">${vname(v)} · ${fmt(v.km)} ${U(v)}</option>`).join('')}</select></label><label>ק"מ חדש<input type="number" name="km" min="0" required></label><button class="btn">עדכון ק"מ</button></form></details>`;
 }
 function viewDriver(){
  const mine=myCars(),v=mine.find(x=>x.id===ui.dvid)||mine[0];
@@ -605,11 +613,11 @@ function viewDriver(){
  const digits=String(v.km).padStart(6,'0').split('').map(c=>`<i>${c}</i>`).join('');
  const many=mine.length>1;
  const pick=many?`<div class="vpick">${mine.map(x=>`<button type="button" class="tab ${x.id===v.id?'on':''}" data-a="dveh" data-id="${x.id}">${vname(x)}</button>`).join('')}</div>`:'';
- const more=many?mine.filter(x=>x.id!==v.id&&kmAge(x)>=REM_DAYS).map(x=>`<div class="card remind"><b>גם ב-${vname(x)} הגיע הזמן לעדכן ק"מ</b><br><button type="button" class="btn sm" data-a="dveh" data-id="${x.id}">מעבר לרכב</button></div>`).join(''):'';
- return `${pick}${age>=REM_DAYS?`<div class="card remind"><b>הגיע הזמן לעדכן ק"מ</b><br><small>עברו ${age} ימים מהעדכון האחרון. אפשר לעדכן בטופס למטה.</small></div>`:''}${more}<div class="card"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}${ageTxt(v)?' · <b>'+ageTxt(v)+'</b>':''}</small>${v.driver_rule?`<br><small>תנאי נהיגה לפי הפוליסה: ${esc(v.driver_rule)}</small>`:''}${hasAge()&&!v.min_driver_age&&!v.driver_rule&&polDocs(v).length?`<br><button type="button" class="btn ghost sm" data-a="ageread" data-id="${v.id}">קריאת גיל נהיגה מהפוליסה</button>`:''}
- <div class="odo">${digits}<small>ק"מ</small></div>
+ const more=many?mine.filter(x=>x.id!==v.id&&kmAge(x)>=REM_DAYS).map(x=>`<div class="card remind"><b>גם ב-${vname(x)} הגיע הזמן לעדכן ${isH(x)?'שעות מנוע':'ק"מ'}</b><br><button type="button" class="btn sm" data-a="dveh" data-id="${x.id}">מעבר לרכב</button></div>`).join(''):'';
+ return `${pick}${age>=REM_DAYS?`<div class="card remind"><b>הגיע הזמן לעדכן ${isH(v)?'שעות מנוע':'ק"מ'}</b><br><small>עברו ${age} ימים מהעדכון האחרון. אפשר לעדכן בטופס למטה.</small></div>`:''}${more}<div class="card"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}${ageTxt(v)?' · <b>'+ageTxt(v)+'</b>':''}</small>${v.driver_rule?`<br><small>תנאי נהיגה לפי הפוליסה: ${esc(v.driver_rule)}</small>`:''}${hasAge()&&!v.min_driver_age&&!v.driver_rule&&polDocs(v).length?`<br><button type="button" class="btn ghost sm" data-a="ageread" data-id="${v.id}">קריאת גיל נהיגה מהפוליסה</button>`:''}
+ <div class="odo">${digits}<small>${U(v)}</small></div>
  <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}</div></div>
- <form class="card form" data-f="km"><input type="hidden" name="vid" value="${v.id}"><h3>עדכון קילומטראז'</h3><label>ק"מ נוכחי<input type="number" name="km" min="${v.km}" value="${v.km}" required></label><button class="btn">עדכון ק"מ</button></form>
+ <form class="card form" data-f="km"><input type="hidden" name="vid" value="${v.id}"><h3>${isH(v)?'עדכון שעות מנוע':"עדכון קילומטראז'"}</h3><label>${isH(v)?'שעות מנוע נוכחיות (לפי השעון ברכב)':'ק"מ נוכחי'}<input type="number" name="km" min="${v.km}" value="${v.km}" required></label><button class="btn">${isH(v)?'עדכון שעות':'עדכון ק"מ'}</button></form>
  ${svcForm(v.id)}<h2>היסטוריית טיפולים</h2>${svcTable(D.services.filter(x=>x.vehicle_id===v.id))}`;
 }
 function viewHelp(){
@@ -722,6 +730,8 @@ returning full_name, role, see_all;`;
   add column if not exists contract_path text,
   add column if not exists contract_at timestamptz;
 update storage.buckets set file_size_limit = 10485760 where id = 'invoices';`;
+ const sqlMeter=`alter table public.vehicles
+  add column if not exists meter text not null default 'km' check (meter in ('km', 'hours'));`;
  const sqlVF=`drop policy if exists viewer_read_files on storage.objects;
 create policy viewer_read_files on storage.objects for select to authenticated
   using (bucket_id = 'invoices' and public.is_viewer()
@@ -1576,6 +1586,11 @@ function doPost(e) {
  <li>לצפייה לוחצים "צפייה". כשמקבלים חוזה חדש לוחצים "החלפה", והקובץ הקודם נמחק. "מחיקה" מסירה את החוזה מהרכב.</li>
  <li>החוזה נשמר בנפרד מקובצי הנהגים ומוצג רק למנהל.</li>
  <li>אם ההעלאה נכשלת על קובץ PDF: בודקים שהורצה גם הפקודה של קובצי PDF (במדריך, תחת "קריאת חשבוניות אוטומטית").</li></ol></details>
+ <details><summary>רכב שנמדד בשעות מנוע (ריינג'ר)</summary><ol>
+ <li>פעם אחת בלבד: ב-SQL Editor מריצים את הקטע הבא. הוא מוסיף לכל רכב בחירה בין ק"מ לשעות מנוע. ${sqlL}${pre(sqlMeter)}</li>
+ <li>בדף הרכב: "עריכת פרטי הרכב" ← "מדידה לפי" ← "שעות מנוע" ← שמירה.</li>
+ <li>בשדה הק"מ מזינים מעכשיו את שעות המנוע מהשעון ברכב (ב"תיקון שעות מנוע" בדף הרכב). הנהג מעדכן שעות במקום ק"מ.</li>
+ <li>הטיפול מחושב כל 100 שעות או 12 חודשים. אפשר לשנות ב"מרווח טיפול" בדף הרכב.</li></ol></details>
  <details><summary>גיל נהיגה לפי הפוליסה</summary><ol>
  <li>פעם אחת בלבד: ב-SQL Editor מריצים את הקטע הבא. הוא מוסיף לכל רכב מקום לגיל הנהיגה ולתנאי הנהיגה מהפוליסה. ${sqlL}${pre(sqlAge)}</li>
  <li>מעדכנים את הפונקציה swift-handler בקוד החדש (בהמשך המדריך, תחת "קוד הפונקציה"), כדי שתדע לקרוא את גיל הנהיגה מהפוליסה.</li>
@@ -1721,7 +1736,7 @@ function parseInv(d,v){
  }
  let cost=Number(d.cost);cost=Number.isFinite(cost)&&cost>0&&cost<1e6?Math.round(cost*100)/100:null;
  let km=Math.round(Number(d.km));if(!Number.isFinite(km)||km<=0)km=null;
- if(km!=null&&v&&(km>v.km+JUMP||km<v.km-JUMP))km=null;
+ if(km!=null&&v&&(isH(v)||km>v.km+JUMP||km<v.km-JUMP))km=null;
  const pl=dg(d.plate),vp=dg(v&&v.plate);
  return{date,dateBad,cost,km,garage:d.garage?String(d.garage).trim().slice(0,80):null,plate:pl,plateBad:!!(pl&&vp&&pl!==vp)};
 }
@@ -1836,6 +1851,7 @@ const H={
   const year=num(o.year);
   if(year!=null&&(!Number.isInteger(year)||year<1950||year>2035))return[0,'השנה לא תקינה'];
   const row={plate,model,year,test_date:o.test||null,insurance_date:o.ins||null};
+  if(hasMeter()&&(o.meter==='km'||o.meter==='hours'))row.meter=o.meter;
   if(hasAge()){const age=num(o.age);if(age!=null&&(!Number.isInteger(age)||age<16||age>99))return[0,'גיל הנהיגה צריך להיות בין 16 ל-99'];row.min_driver_age=age;row.driver_rule=(o.rule||'').trim()||null}
   const{data,error}=await sb.from('vehicles').update(row).eq('id',o.vid).select('id');
   if(error)return res(error,'');
@@ -1845,7 +1861,8 @@ const H={
  async vint(o){
   if(!me||me.role!=='manager')return[0,'רק מנהל יכול לשנות מרווח טיפול'];
   const km=num(o.km),mo=num(o.months);
-  if(km!=null&&(!Number.isInteger(km)||km<1000))return[0,'מספר הק"מ צריך להיות 1,000 או יותר'];
+  const hv=isH(byId(o.vid));
+  if(km!=null&&(!Number.isInteger(km)||km<(hv?1:1000)))return[0,hv?'מספר השעות צריך להיות 1 או יותר':'מספר הק"מ צריך להיות 1,000 או יותר'];
   if(mo!=null&&(!Number.isInteger(mo)||mo<1))return[0,'מספר החודשים צריך להיות 1 או יותר'];
   const{data,error}=await sb.from('vehicles').update({service_interval_km:km,service_interval_months:mo}).eq('id',o.vid).select('id');
   if(error){console.error(error);return[0,(error.message||'').includes('service_interval')?'צריך להריץ פקודה אחת ב-Supabase. ההוראות במדריך, תחת "מרווח טיפול לכל רכב"':'השמירה נכשלה, נסה שוב']}
@@ -2010,7 +2027,7 @@ document.addEventListener('click',async e=>{
   $('#ed').innerHTML=`<form class="card form" data-f="svcedit"><h3>עריכת טיפול</h3><small>${vname(v)}</small><input type="hidden" name="id" value="${esc(s.id)}">
   <label>סוג טיפול<select name="type" required>${Object.entries(TYPES).map(([k,t])=>`<option value="${k}"${k===s.type?' selected':''}>${t}</option>`).join('')}</select></label>
   <label>תאריך<input type="date" name="date" value="${esc(s.service_date)}" required></label>
-  <label>ק"מ בטיפול<input type="number" name="km" min="0" value="${esc(s.km)}" required></label>
+  <label>${isH(v)?'שעות מנוע בטיפול':'ק"מ בטיפול'}<input type="number" name="km" min="0" value="${esc(s.km)}" required></label>
   <label>עלות (₪)<input type="number" name="cost" min="0" step="any" value="${esc(s.cost)}"></label>
   <label>מוסך<input name="garage" value="${esc(s.garage||'')}"></label>
   <div class="card" style="padding:10px"><b>חשבונית</b><br><small>${s.invoice_path?'יש חשבונית מצורפת.':'לא צורפה חשבונית.'}</small>${s.invoice_path?` <button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">צפייה</button>`:''}
