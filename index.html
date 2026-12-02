@@ -705,6 +705,29 @@ returning full_name, role, see_all;`;
   add column if not exists contract_path text,
   add column if not exists contract_at timestamptz;
 update storage.buckets set file_size_limit = 10485760 where id = 'invoices';`;
+ const sqlRS=`create or replace function public.resend_invoice(sid uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_manager() then raise exception 'forbidden'; end if;
+  if not exists (select 1 from public.services where id = sid and invoice_path is not null) then
+    return 'no_invoice';
+  end if;
+  if coalesce((select trim(email) from public.invoice_mail limit 1), '') = '' then
+    return 'no_email';
+  end if;
+  perform net.http_post(
+    url := 'https://rodlmlsdgwqyxqaimkfm.supabase.co/functions/v1/swift-handler',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select value from public.app_secrets where key = 'cron')
+    ),
+    body := jsonb_build_object('mode', 'invoice', 'service_id', sid),
+    timeout_milliseconds := 20000
+  );
+  return 'sent';
+end $$;
+revoke execute on function public.resend_invoice(uuid) from public, anon;
+grant execute on function public.resend_invoice(uuid) to authenticated;`;
  const sqlAge=`alter table public.vehicles
   add column if not exists min_driver_age int check (min_driver_age between 16 and 99),
   add column if not exists driver_rule text;`;
@@ -1500,6 +1523,7 @@ function doPost(e) {
  <li>שלב 5: מעדכנים את הקוד של הפונקציה swift-handler: Edge Functions ← swift-handler ← לשונית Code, מוחקים את כל הקוד ומדביקים במקומו את הקוד העדכני מהקטע "התראות על עדכון ק"מ" (שלב 3 שם), ואז Deploy updates. אחרי העדכון כדאי לבדוק שבלשונית Settings המתג Verify JWT with legacy secret עדיין כבוי. ${L(sb0+'/functions','פתיחת Edge Functions')}</li>
  <li>שלב 6: באתר, ניהול ← הגדרות ← "חשבוניות להנהלת החשבונות": כותבים את המייל של הנהלת החשבונות ולוחצים שמירה. אחר כך לוחצים "שליחת מייל בדיקה". המייל נשלח אליך (לכתובת שאיתה אתה מתחבר לאתר), לא להנהלת החשבונות. הוא אמור להגיע תוך דקה, ואם לא, בודקים בספאם. ${go('mng','sec-mail','מעבר לחשבוניות להנהלת החשבונות')}</li>
  <li>לכבות את השליחה: מוחקים את הכתובת ולוחצים שמירה.</li>
+ <li>שליחה שוב של חשבונית (למשל אחרי שהוספת לה מסמך): פעם אחת מריצים ב-SQL Editor את הקטע הבא. ${sqlL}${pre(sqlRS)} אחרי זה, בטיפולים ← "עריכה" של הטיפול, לוחצים "שליחה שוב להנהלת החשבונות". כשמוסיפים מסמך לחשבונית, אפשר לסמן שהחשבונית המעודכנת תישלח מיד אחרי השמירה.</li>
  <li>אם מייל של חשבונית אמיתית לא הגיע: ב-SQL Editor מריצים את השאילתה הבאה ומסתכלים בשורה האחרונה. 401: המתג Verify JWT דלוק. 400 עם bad mode: שלב 5 לא בוצע. 502 עם MAIL_SCRIPT_URL: שלב 4 לא בוצע. 502 עם script bad reply: בפריסה לא נבחר Anyone, או שלא אושרו הרשאות. אחרי שינוי בקוד של הסקריפט צריך לפרוס מחדש: Deploy ← Manage deployments ← סמל העיפרון ← בשורה Version בוחרים New version ← Deploy. ${sqlL}${pre(sqlR3)}</li></ol></details>
  <details><summary>ביטוח וטסט לכל רכב</summary><ol>
  <li>מה זה עושה: רושמים כל תשלום של ביטוח או טסט לכל רכב (תאריך וסכום). הסכומים נכנסים להוצאות השנה ולסך ההוצאות של הרכב, לצד עלות הטיפולים. רק המנהל רואה ורושם, נהגים לא רואים את זה.</li>
@@ -1631,9 +1655,15 @@ async function mergeDocs(parts){
 }
 // הקבצים שנבחרו בעריכת טיפול: תמונות מוקטנות, PDF כמו שהוא
 async function addBlobs(files){const o=[];for(const x of files)o.push(isPdf(x)?(x.type==='application/pdf'?x:new Blob([x],{type:'application/pdf'})):await shrink(x));return o}
+// שליחה שוב של חשבונית להנהלת החשבונות (פונקציית SQL resend_invoice, מנהל בלבד)
+async function resendInv(id){
+ const{data,error}=await sb.rpc('resend_invoice',{sid:id});
+ if(error){console.error(error);return /resend_invoice|PGRST202|42883/.test((error.message||'')+error.code)?'כדי לשלוח שוב צריך להריץ פקודה אחת ב-Supabase. ההוראות במדריך, תחת "חשבוניות להנהלת החשבונות".':'השליחה נכשלה. נסו שוב.'}
+ return data==='no_email'?'לא מוגדר מייל של הנהלת החשבונות (ניהול ← הגדרות).':data==='no_invoice'?'לטיפול הזה אין חשבונית מצורפת.':'✓ החשבונית נשלחה להנהלת החשבונות. המייל יגיע תוך דקה.';
+}
 function drawAdd(f){
  const A=f._add||[],el=f.querySelector('.addtxt');if(!el)return;
- el.hidden=!A.length;el.textContent=A.length===1?'נבחר קובץ 1. יש עוד? אפשר לצלם או לבחור שוב.':`נבחרו ${A.length} קבצים.`;
+ el.hidden=!A.length;const cs=f.querySelector('.addsend');if(cs)cs.hidden=!A.length;el.textContent=A.length===1?'נבחר קובץ 1. יש עוד? אפשר לצלם או לבחור שוב.':`נבחרו ${A.length} קבצים.`;
 }
 function drawPages(f){
  const P=f._pages||[],box=f.querySelector('.pgs');if(!box)return;
@@ -1774,6 +1804,7 @@ const H={
   if(error||!data||!data.length){if(newPath)sb.storage.from('invoices').remove([newPath]).catch(()=>{});return error?res(error,''):[0,'השינוי לא נשמר. ייתכן שחסרה הרשאת עריכה במסד הנתונים']}
   if(newPath&&old0)sb.storage.from('invoices').remove([old0]).catch(()=>{});
   $('#ed').classList.remove('on');
+  if(newPath&&o.send==='on')return[1,'הטיפול עודכן. '+await resendInv(o.id)];
   return[1,newPath?(old0?'הטיפול עודכן והמסמכים צורפו לחשבונית':'הטיפול עודכן והחשבונית צורפה'):'הטיפול עודכן']
  },
  async vedit(o){
@@ -1938,6 +1969,7 @@ document.addEventListener('click',async e=>{
   if(error||!data||!data.ok){toast(PUSH_SETUP,4000);return}
   toast(data.drivers===0?'כל הנהגים עדכנו ק"מ, אין למי לשלוח':`נשלחו ${data.sent} התראות. בלי התראות פעילות: ${data.noPush.length?data.noPush.join(', '):'אין'}`,6000);
  }
+ if(a==='resend'){b.disabled=true;const t0=b.textContent;b.textContent='שולח...';const m=await resendInv(b.dataset.id);b.disabled=false;b.textContent=t0;toast(m);return}
  if(a==='ageread'||a==='ageall'){
   const vs=a==='ageread'?[byId(b.dataset.id)].filter(Boolean):D.vehicles.filter(v=>!v.min_driver_age&&!v.driver_rule&&polDocs(v).length);
   b.disabled=true;let ok=0;const t0=b.textContent;
@@ -1962,8 +1994,10 @@ document.addEventListener('click',async e=>{
   <div class="card" style="padding:10px"><b>חשבונית</b><br><small>${s.invoice_path?'יש חשבונית מצורפת.':'לא צורפה חשבונית.'}</small>${s.invoice_path?` <button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">צפייה</button>`:''}
   <label>${s.invoice_path?'הוספת עמוד או מסמך: צילום':'צירוף חשבונית: צילום'}<input type="file" name="add" accept="image/*" capture="environment"></label>
   <label>או בחירת קבצים מהמכשיר (תמונות או PDF)<input type="file" name="add2" accept="image/*,application/pdf,.pdf" multiple></label>
-  <p class="note docok addtxt" hidden></p>${s.invoice_path?'<small>מה שמוסיפים מצטרף לחשבונית הקיימת, והכול נשמר כקובץ PDF אחד.</small>':''}</div>
-  <p class="note">לא נשלח מייל נוסף להנהלת החשבונות. ק"מ הרכב הנוכחי לא משתנה.</p>
+  <p class="note docok addtxt" hidden></p>${s.invoice_path?'<small>מה שמוסיפים מצטרף לחשבונית הקיימת, והכול נשמר כקובץ PDF אחד.</small>':''}
+  <div class="addsend" hidden><label class="row" style="gap:10px;flex-wrap:nowrap;justify-content:flex-start"><input type="checkbox" name="send" checked style="flex:none;min-width:0;width:22px;height:22px"><span>אחרי השמירה, לשלוח את החשבונית המעודכנת להנהלת החשבונות</span></label></div>
+  ${s.invoice_path?`<button type="button" class="btn ghost sm" data-a="resend" data-id="${esc(s.id)}">שליחה שוב להנהלת החשבונות</button>`:''}</div>
+  <p class="note">ק"מ הרכב הנוכחי לא משתנה.</p>
   <button class="btn">שמירת שינויים</button><button type="button" class="btn ghost" data-a="edclose">ביטול</button></form>`;
   $('#ed').classList.add('on');$('#ed').scrollTop=0;
  }
