@@ -349,7 +349,7 @@ function svcTable(list){
  ||`<tr><td colspan="${m?8:7}">עוד לא נרשמו טיפולים</td></tr>`}</table></div>`;
 }
 function svcList(l,showVeh,empty,ro){
- return `<div class="card list">${l.map(s=>{const v=byId(s.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(s.service_date)}${showVeh?' · '+vname(v):''}<br><small>${TYPES[s.type]||esc(s.type)}${s.garage?' · '+esc(s.garage):''} · ${fmt(s.km)} ק"מ</small></span><span class="tags"><b>₪${fmt(s.cost)}</b>${ro?'':editBtn(s)}${s.invoice_path&&!ro?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">קבלה</button>`:''}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו טיפולים'}</div>`}</div>`;
+ return `<div class="card list">${l.map(s=>{const v=byId(s.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(s.service_date)}${showVeh?' · '+vname(v):''}<br><small>${TYPES[s.type]||esc(s.type)}${s.garage?' · '+esc(s.garage):''} · ${fmt(s.km)} ק"מ</small></span><span class="tags"><b>₪${fmt(s.cost)}</b>${ro?'':editBtn(s)}${s.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">קבלה</button>`:''}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו טיפולים'}</div>`}</div>`;
 }
 const ySvcs=y=>D.services.filter(s=>new Date(s.service_date).getFullYear()===y);
 const EXP={insurance:'ביטוח',test:'טסט'};
@@ -387,7 +387,7 @@ function guessCard(){
 const perTxt=x=>x.period_start&&x.period_end?`${fd(x.period_start)}–${fd(x.period_end)}`:x.period_end?'עד '+fd(x.period_end):x.period_start?'מ-'+fd(x.period_start):'';
 const sumA=(l,k)=>l.reduce((t,x)=>t+Number(x[k]||0),0);
 function expList(l,showVeh,empty,ro){
- return `<div class="card list">${l.map(x=>{const v=byId(x.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(x.expense_date)}${showVeh?' · '+vname(v):''}<br><small>${EXP[x.kind]||esc(x.kind)}${x.note?' · '+esc(x.note):''}${perTxt(x)?' · תקופה: '+perTxt(x):''}${expYr(x)!==new Date(x.expense_date).getFullYear()?' · נספר ל-'+expYr(x):''}</small></span><span class="tags"><b>₪${fmt(x.amount)}</b>${ro?'':`${x.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(x.invoice_path)}">מסמך</button>`:''}<button type="button" class="btn ghost sm" data-a="expedit" data-id="${x.id}">עריכה</button>`}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו תשלומי ביטוח וטסט'}</div>`}</div>`;
+ return `<div class="card list">${l.map(x=>{const v=byId(x.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(x.expense_date)}${showVeh?' · '+vname(v):''}<br><small>${EXP[x.kind]||esc(x.kind)}${x.note?' · '+esc(x.note):''}${perTxt(x)?' · תקופה: '+perTxt(x):''}${expYr(x)!==new Date(x.expense_date).getFullYear()?' · נספר ל-'+expYr(x):''}</small></span><span class="tags"><b>₪${fmt(x.amount)}</b>${x.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(x.invoice_path)}">מסמך</button>`:''}${ro?'':`<button type="button" class="btn ghost sm" data-a="expedit" data-id="${x.id}">עריכה</button>`}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו תשלומי ביטוח וטסט'}</div>`}</div>`;
 }
 function expBox(v){
  if(D.exp===null)return `<h2 id="sec-exp">ביטוח וטסט</h2><div class="card"><small>כדי לרשום עלות ביטוח וטסט צריך להריץ פקודה אחת ב-Supabase. ההוראות במדריך, תחת "ביטוח וטסט לכל רכב".</small></div>`;
@@ -722,6 +722,10 @@ returning full_name, role, see_all;`;
   add column if not exists contract_path text,
   add column if not exists contract_at timestamptz;
 update storage.buckets set file_size_limit = 10485760 where id = 'invoices';`;
+ const sqlVF=`drop policy if exists viewer_read_files on storage.objects;
+create policy viewer_read_files on storage.objects for select to authenticated
+  using (bucket_id = 'invoices' and public.is_viewer()
+    and name not like '%/license-%' and name not like 'exp/%/contract-%');`;
  const sqlRS=`create or replace function public.resend_invoice(sid uuid)
 returns text language plpgsql security definer set search_path = '' as $$
 begin
@@ -1466,6 +1470,7 @@ function doPost(e) {
  <li>שלב 3: ב-SQL Editor מחליפים בקטע הבא את שם הצופה ואת האימייל (בין הגרשיים) ומריצים. ${sqlL}${pre(sqlW2)}</li>
  <li>שלב 4: שולחים לו את הקישור לאתר, את האימייל ואת הסיסמה הזמנית. הוא יראה רק את הסקירה, ובראש המסך כתוב "צפייה בלבד".</li>
  <li>להסיר גישה: ב-Supabase, Authentication ← Users, מוחקים את המשתמש.</li>
+ <li>פתיחת מסמכים (רשות, פעם אחת): כדי שצופים ונהגים עם הרשאת צפייה יוכלו לפתוח חשבוניות ומסמכי ביטוח וטסט, מריצים את הקטע הבא. רישיונות רכב וחוזי ליסינג נשארים למנהל בלבד. ${sqlL}${pre(sqlVF)}</li>
  <li>נהג שצריך גם לצפות בסקירה (בלי להפסיק לעדכן ק"מ ברכבים שלו): לא הופכים אותו לצופה. אחרי שלב 1, מחליפים בקטע הבא את האימייל שלו ומריצים. אצלו יופיעו שתי לשוניות: "הרכבים שלי" (כמו עכשיו) ו"סקירה" (קריאה בלבד, כולל סכומים). כדי להחזיר אותו לנהג רגיל, מריצים את אותו קטע עם false במקום true. ${sqlL}${pre(sqlW3)}</li>
  <li>חשוב לדעת: האתר מציג לו רק את הסקירה, אבל ההרשאה בשרת היא קריאה בלבד לנתוני הצי: נהגים (כולל טלפונים), רכבים, ק"מ, טיפולים והוצאות. הוא לא יכול לראות קבצים (חשבוניות, רישיונות, חוזים) ולא לשנות כלום.</li></ol></details>
  <details><summary>הוספת נהג חדש</summary><ol>
@@ -1926,7 +1931,7 @@ document.addEventListener('click',async e=>{
  if(e.target.id==='ed'){$('#ed').classList.remove('on');return}
  const b=e.target.closest('[data-a]');if(!b)return;
  const a=b.dataset.a;
- if(isViewer()&&!['attn','out','veh','back','report','repxlsx','repprint','tab'].includes(a))return;
+ if(isViewer()&&!['attn','out','veh','back','report','repxlsx','repprint','tab','rc'].includes(a))return;
  if(a==='dsa'){closeVeh();ui.tab='dash';ui.dsa=b.dataset.v;render();window.scrollTo(0,0)}
  if(a==='veh')openVeh(b.dataset.id);
  if(a==='guessper'){
@@ -1967,7 +1972,7 @@ document.addEventListener('click',async e=>{
  }
  if(a==='install'&&instEv){const ev=instEv;instEv=null;ev.prompt();try{await ev.userChoice}catch(e){}drawInst()} if(a==='rc'){
   const{data,error}=await sb.storage.from('invoices').createSignedUrl(b.dataset.p,300);
-  if(error){toast('לא ניתן לפתוח את הקבלה');return}
+  if(error){toast(isViewer()||seesAll()?'אין הרשאה לפתוח את המסמך. פנו למנהל.':'לא ניתן לפתוח את הקבלה');return}
   $('#ov').innerHTML=/\.pdf$/i.test(b.dataset.p)?`<div class="pdfv"><b>מסמך PDF</b><a class="btn" href="${esc(data.signedUrl)}" target="_blank" rel="noopener">פתיחת המסמך</a><small>לחיצה על המסך סוגרת</small></div>`:`<img src="${data.signedUrl}" alt="מסמך">`;$('#ov').classList.add('on');
  }
  if(a==='pushon'){b.disabled=true;const[ok,msg]=await pushEnable();b.disabled=false;toast(msg);if(ok){await load(me.id);render()}}
