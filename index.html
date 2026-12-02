@@ -71,7 +71,7 @@ a.btn{text-decoration:none;display:inline-block}
 .instline{display:block;width:100%;margin-bottom:12px}
 .subtabs{display:flex;gap:6px;margin-bottom:14px;overflow-x:auto}.subtabs .tab{padding:5px 18px;font-size:14px}
 .vpick{display:flex;gap:6px;margin-bottom:14px;overflow-x:auto}.vpick .tab{padding:5px 18px;font-size:14px}
-#ov{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
 #ov.on{display:flex}#ov img{max-width:100%;max-height:100%;border-radius:6px}
 #ov .pdfv{background:var(--card);color:var(--tx);border-radius:12px;padding:22px;text-align:center;display:grid;gap:12px;max-width:320px}#ov .pdfv a{text-decoration:none;display:block}
 #ed{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;overflow-y:auto;padding:16px;z-index:9}
@@ -1614,6 +1614,27 @@ async function pagesBlob(files){
  }
  throw new Error('pdfbig');
 }
+// מיזוג מסמכים (חשבונית קיימת + עמודים חדשים) לקובץ PDF אחד, עם pdf-lib שנטען רק כשצריך
+function pdfLib(){
+ if(window.PDFLib)return Promise.resolve(window.PDFLib);
+ return pdfLib.p||(pdfLib.p=new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';sc.onload=()=>window.PDFLib?ok(window.PDFLib):no(new Error('pdflib'));sc.onerror=()=>{pdfLib.p=null;no(new Error('pdflib'))};document.head.appendChild(sc)}));
+}
+async function mergeDocs(parts){
+ const{PDFDocument}=await pdfLib(),out=await PDFDocument.create();
+ for(const b of parts){
+  const bytes=new Uint8Array(await b.arrayBuffer());
+  if(isPdf(b)){const src=await PDFDocument.load(bytes,{ignoreEncryption:true});(await out.copyPages(src,src.getPageIndices())).forEach(p=>out.addPage(p));continue}
+  const png=bytes[0]===0x89&&bytes[1]===0x50,img=png?await out.embedPng(bytes):await out.embedJpg(bytes);
+  const W=595,H=Math.round(595*img.height/img.width);out.addPage([W,H]).drawImage(img,{x:0,y:0,width:W,height:H});
+ }
+ return new Blob([await out.save()],{type:'application/pdf'});
+}
+// הקבצים שנבחרו בעריכת טיפול: תמונות מוקטנות, PDF כמו שהוא
+async function addBlobs(files){const o=[];for(const x of files)o.push(isPdf(x)?(x.type==='application/pdf'?x:new Blob([x],{type:'application/pdf'})):await shrink(x));return o}
+function drawAdd(f){
+ const A=f._add||[],el=f.querySelector('.addtxt');if(!el)return;
+ el.hidden=!A.length;el.textContent=A.length===1?'נבחר קובץ 1. יש עוד? אפשר לצלם או לבחור שוב.':`נבחרו ${A.length} קבצים.`;
+}
 function drawPages(f){
  const P=f._pages||[],box=f.querySelector('.pgs');if(!box)return;
  box.hidden=!P.length;f.querySelector('.pgtxt').textContent=P.length===1?'צורף עמוד 1. יש עוד עמוד? לחצו "צילום עמוד נוסף".':`צורפו ${P.length} עמודים. הם יישמרו כקובץ PDF אחד.`;
@@ -1722,17 +1743,38 @@ const H={
   if(!error)notifyMgr('svc',o.vid);
   return res(error,'הטיפול נשמר')
  },
- async svcedit(o){
+ async svcedit(o,f){
   if(!me||me.role!=='manager')return[0,'רק מנהל יכול לערוך טיפול'];
   if(!o.id||!TYPES[o.type])return[0,'סוג הטיפול לא תקין'];
   if(!o.date)return[0,'צריך למלא תאריך'];
   if(o.km===''||o.km==null||+o.km<0)return[0,'צריך למלא ק"מ'];
   const cost=+o.cost||0;if(cost<0)return[0,'העלות לא יכולה להיות שלילית'];
-  const{data,error}=await sb.from('services').update({type:o.type,service_date:o.date,km:+o.km,cost,garage:(o.garage||'').trim()||null}).eq('id',o.id).select('id');
-  if(error)return res(error,'');
-  if(!data||!data.length)return[0,'השינוי לא נשמר. ייתכן שחסרה הרשאת עריכה במסד הנתונים'];
+  const row={type:o.type,service_date:o.date,km:+o.km,cost,garage:(o.garage||'').trim()||null};
+  const s0=D.services.find(x=>x.id===o.id)||{},old0=s0.invoice_path||null,vid0=s0.vehicle_id,A=f&&f._add||[],btn=f&&f.querySelector('button:not([type="button"])');
+  let newPath=null;
+  if(A.length){
+   if(btn)btn.textContent='מכין את הקובץ...';
+   let blob;
+   try{
+    const add=await addBlobs(A);
+    if(old0){
+     const{data:old,error:de}=await sb.storage.from('invoices').download(old0);
+     if(de||!old)return[0,'לא הצלחנו לפתוח את החשבונית הקיימת. נסו שוב.'];
+     blob=await mergeDocs([old0.endsWith('.pdf')?new Blob([old],{type:'application/pdf'}):old,...add]);
+    }else blob=add.length===1?add[0]:await mergeDocs(add);
+   }catch(e){console.error(e);return[0,e&&e.message==='pdflib'?'אין חיבור לטעינת כלי המיזוג. בדקו את האינטרנט ונסו שוב.':'לא הצלחנו לצרף את הקבצים. ייתכן שאחד מקובצי ה-PDF מוגן או פגום.']}
+   if(blob.size>10e6)return[0,'הקובץ המאוחד גדול מ-10MB. נסו פחות עמודים.'];
+   if(btn)btn.textContent='מעלה...';
+   const p=`${vid0}/${crypto.randomUUID()}.${fext(blob)}`;
+   const{error:ue}=await sb.storage.from('invoices').upload(p,blob,{contentType:blob.type||'image/jpeg'});
+   if(ue){console.error(ue);return[0,upMsg(ue,blob,'חשבונית')]}
+   newPath=p;row.invoice_path=p;
+  }
+  const{data,error}=await sb.from('services').update(row).eq('id',o.id).select('id');
+  if(error||!data||!data.length){if(newPath)sb.storage.from('invoices').remove([newPath]).catch(()=>{});return error?res(error,''):[0,'השינוי לא נשמר. ייתכן שחסרה הרשאת עריכה במסד הנתונים']}
+  if(newPath&&old0)sb.storage.from('invoices').remove([old0]).catch(()=>{});
   $('#ed').classList.remove('on');
-  return[1,'הטיפול עודכן']
+  return[1,newPath?(old0?'הטיפול עודכן והמסמכים צורפו לחשבונית':'הטיפול עודכן והחשבונית צורפה'):'הטיפול עודכן']
  },
  async vedit(o){
   if(!me||me.role!=='manager')return[0,'רק מנהל יכול לערוך פרטי רכב'];
@@ -1917,7 +1959,11 @@ document.addEventListener('click',async e=>{
   <label>ק"מ בטיפול<input type="number" name="km" min="0" value="${esc(s.km)}" required></label>
   <label>עלות (₪)<input type="number" name="cost" min="0" step="any" value="${esc(s.cost)}"></label>
   <label>מוסך<input name="garage" value="${esc(s.garage||'')}"></label>
-  <p class="note">החשבונית שצורפה נשארת כמו שהיא, ולא נשלח מייל נוסף להנהלת החשבונות. ק"מ הרכב הנוכחי לא משתנה.</p>
+  <div class="card" style="padding:10px"><b>חשבונית</b><br><small>${s.invoice_path?'יש חשבונית מצורפת.':'לא צורפה חשבונית.'}</small>${s.invoice_path?` <button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">צפייה</button>`:''}
+  <label>${s.invoice_path?'הוספת עמוד או מסמך: צילום':'צירוף חשבונית: צילום'}<input type="file" name="add" accept="image/*" capture="environment"></label>
+  <label>או בחירת קבצים מהמכשיר (תמונות או PDF)<input type="file" name="add2" accept="image/*,application/pdf,.pdf" multiple></label>
+  <p class="note docok addtxt" hidden></p>${s.invoice_path?'<small>מה שמוסיפים מצטרף לחשבונית הקיימת, והכול נשמר כקובץ PDF אחד.</small>':''}</div>
+  <p class="note">לא נשלח מייל נוסף להנהלת החשבונות. ק"מ הרכב הנוכחי לא משתנה.</p>
   <button class="btn">שמירת שינויים</button><button type="button" class="btn ghost" data-a="edclose">ביטול</button></form>`;
   $('#ed').classList.add('on');$('#ed').scrollTop=0;
  }
@@ -2077,6 +2123,12 @@ document.addEventListener('change',async e=>{
  const t=e.target;if(!(t.matches&&t.matches('form[data-f="exp"] input[type="file"]'))||!t.files||!t.files[0])return;
  const f=t.form,file=t.files[0],other=t.name==='doc'?f.elements.doc2:f.elements.doc;if(other)other.value='';
  await docRun(f,()=>prepFile(file),'file');
+});
+document.addEventListener('change',e=>{
+ const t=e.target;if(!(t.matches&&t.matches('form[data-f="svcedit"] input[type="file"]'))||!t.files||!t.files.length)return;
+ const f=t.form,A=f._add||(f._add=[]);
+ for(const x of t.files){if(A.length>=PGMAX){toast(`אפשר עד ${PGMAX} קבצים`);break}A.push(x)}
+ t.value='';drawAdd(f);
 });
 document.addEventListener('change',e=>{
  const t=e.target;if(!(t.matches&&t.matches('form[data-f="svc"] input[type="file"]'))||!t.files||!t.files.length)return;
