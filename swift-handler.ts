@@ -334,12 +334,14 @@ function looseJson(t: string): Record<string, unknown> | null {
     km: num('km'),
     garage: str('garage', ',\\s*"plate"'),
     plate: str('plate', '[,}]'),
-    summary: str('summary', '\\}$'),
+    summary: str('summary', '(?:,\\s*"min_age"|\\})'),
     kind: (s.match(/"kind"\s*:\s*"(insurance|test|other)"/) ?? [])[1] ?? null,
     until: (s.match(/"until"\s*:\s*"(\d{4}-\d{2}-\d{2})"/) ?? [])[1] ?? null,
     issuer: str('issuer', ',\\s*"summary"'),
     year: num('year'),
     model: str('model', ',\\s*"year"'),
+    min_age: num('min_age'),
+    driver_rule: str('driver_rule', '\\}$'),
   }
 }
 
