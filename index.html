@@ -348,8 +348,8 @@ function svcTable(list){
  return `<tr>${m?`<td>${editBtn(s)}</td>`:''}<td>${fd(s.service_date)}</td><td>${vname(v)}</td><td>${TYPES[s.type]||esc(s.type)}</td><td>${fmt(s.km)}</td><td>₪${fmt(s.cost)}</td><td>${esc(s.garage||'')}</td><td>${s.invoice_path?`<button class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">צפייה</button>`:'—'}</td></tr>`}).join('')
  ||`<tr><td colspan="${m?8:7}">עוד לא נרשמו טיפולים</td></tr>`}</table></div>`;
 }
-function svcList(l,showVeh,empty){
- return `<div class="card list">${l.map(s=>{const v=byId(s.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(s.service_date)}${showVeh?' · '+vname(v):''}<br><small>${TYPES[s.type]||esc(s.type)}${s.garage?' · '+esc(s.garage):''} · ${fmt(s.km)} ק"מ</small></span><span class="tags"><b>₪${fmt(s.cost)}</b>${editBtn(s)}${s.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">קבלה</button>`:''}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו טיפולים'}</div>`}</div>`;
+function svcList(l,showVeh,empty,ro){
+ return `<div class="card list">${l.map(s=>{const v=byId(s.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(s.service_date)}${showVeh?' · '+vname(v):''}<br><small>${TYPES[s.type]||esc(s.type)}${s.garage?' · '+esc(s.garage):''} · ${fmt(s.km)} ק"מ</small></span><span class="tags"><b>₪${fmt(s.cost)}</b>${ro?'':editBtn(s)}${s.invoice_path&&!ro?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(s.invoice_path)}">קבלה</button>`:''}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו טיפולים'}</div>`}</div>`;
 }
 const ySvcs=y=>D.services.filter(s=>new Date(s.service_date).getFullYear()===y);
 const EXP={insurance:'ביטוח',test:'טסט'};
@@ -386,8 +386,8 @@ function guessCard(){
 }
 const perTxt=x=>x.period_start&&x.period_end?`${fd(x.period_start)}–${fd(x.period_end)}`:x.period_end?'עד '+fd(x.period_end):x.period_start?'מ-'+fd(x.period_start):'';
 const sumA=(l,k)=>l.reduce((t,x)=>t+Number(x[k]||0),0);
-function expList(l,showVeh,empty){
- return `<div class="card list">${l.map(x=>{const v=byId(x.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(x.expense_date)}${showVeh?' · '+vname(v):''}<br><small>${EXP[x.kind]||esc(x.kind)}${x.note?' · '+esc(x.note):''}${perTxt(x)?' · תקופה: '+perTxt(x):''}${expYr(x)!==new Date(x.expense_date).getFullYear()?' · נספר ל-'+expYr(x):''}</small></span><span class="tags"><b>₪${fmt(x.amount)}</b>${x.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(x.invoice_path)}">מסמך</button>`:''}<button type="button" class="btn ghost sm" data-a="expedit" data-id="${x.id}">עריכה</button></span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו תשלומי ביטוח וטסט'}</div>`}</div>`;
+function expList(l,showVeh,empty,ro){
+ return `<div class="card list">${l.map(x=>{const v=byId(x.vehicle_id)||{model:'?',plate:''};return `<div class="row"><span>${fd(x.expense_date)}${showVeh?' · '+vname(v):''}<br><small>${EXP[x.kind]||esc(x.kind)}${x.note?' · '+esc(x.note):''}${perTxt(x)?' · תקופה: '+perTxt(x):''}${expYr(x)!==new Date(x.expense_date).getFullYear()?' · נספר ל-'+expYr(x):''}</small></span><span class="tags"><b>₪${fmt(x.amount)}</b>${ro?'':`${x.invoice_path?`<button type="button" class="btn ghost sm" data-a="rc" data-p="${esc(x.invoice_path)}">מסמך</button>`:''}<button type="button" class="btn ghost sm" data-a="expedit" data-id="${x.id}">עריכה</button>`}</span></div>`}).join('')||`<div class="row">${empty||'עוד לא נרשמו תשלומי ביטוח וטסט'}</div>`}</div>`;
 }
 function expBox(v){
  if(D.exp===null)return `<h2 id="sec-exp">ביטוח וטסט</h2><div class="card"><small>כדי לרשום עלות ביטוח וטסט צריך להריץ פקודה אחת ב-Supabase. ההוראות במדריך, תחת "ביטוח וטסט לכל רכב".</small></div>`;
@@ -493,12 +493,12 @@ function viewDash(){
  const dr=id=>D.profiles.find(p=>p.id===id)||{},vw=!(me&&me.role==='manager');
  const rows=at.map(x=>{
   const p=dr(x.v.driver_id),w=!vw&&x.stale&&p.phone?waLink(p.phone,p.full_name||''):'';
-  return `<div class="row"><button type="button" class="rowlink"${vw?'':` data-a="veh" data-id="${x.v.id}"`}><b>${vname(x.v)}</b><small>${drv(x.v.driver_id)}</small></button><span class="tags">${x.items.map(i=>`<span class="b ${cls(i.lvl)}">${i.txt}</span>`).join('')}${w?`<a class="btn sm" href="${w}" target="_blank" rel="noopener">שלח תזכורת</a>`:''}</span></div>`}).join('');
- const cards=D.vehicles.map(v=>{const s=svcStatus(v);return `<button type="button" class="card vcard"${vw?'':` data-a="veh" data-id="${v.id}"`}><b>${esc(v.model)}</b><small>${esc(v.plate)}</small><small>${drv(v.driver_id)}</small><span class="vkm">${fmt(v.km)} ק"מ</span><span class="tags"><span class="b ${cls(s.lvl)}">${s.short||s.txt}</span>${docs(v).map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}</span></button>`}).join('');
+  return `<div class="row"><button type="button" class="rowlink" data-a="veh" data-id="${x.v.id}"><b>${vname(x.v)}</b><small>${drv(x.v.driver_id)}</small></button><span class="tags">${x.items.map(i=>`<span class="b ${cls(i.lvl)}">${i.txt}</span>`).join('')}${w?`<a class="btn sm" href="${w}" target="_blank" rel="noopener">שלח תזכורת</a>`:''}</span></div>`}).join('');
+ const cards=D.vehicles.map(v=>{const s=svcStatus(v);return `<button type="button" class="card vcard" data-a="veh" data-id="${v.id}"><b>${esc(v.model)}</b><small>${esc(v.plate)}</small><small>${drv(v.driver_id)}</small><span class="vkm">${fmt(v.km)} ק"מ</span><span class="tags"><span class="b ${cls(s.lvl)}">${s.short||s.txt}</span>${docs(v).map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}</span></button>`}).join('');
  return `<div class="stats"><div class="card"><small>כלי רכב</small><b>${D.vehicles.length}</b></div><button type="button" class="card stat-link" data-a="attn" aria-expanded="${ui.att?'true':'false'}"><small>דורשים תשומת לב</small><b>${at.length}</b><small>${ui.att?'לחיצה לסגירה':'לחיצה לפתיחה'}</small></button>${vw?'<div class="card" style="grid-column:1/-1">':'<button type="button" class="card stat-link" data-a="costyear" style="grid-column:1/-1">'}<small>הוצאות השנה</small><b>₪${fmt(cost)}</b><small>טיפולים ₪${fmt(yS)}${D.exp!==null?` · ביטוח ₪${fmt(yI)} · טסט ₪${fmt(yT)}`:''}${gN&&!vw?`<br>${gN===1?'תשלום אחד ממתין':gN+' תשלומים ממתינים'} לבדיקה`:''}${vw?'':'<br>לחיצה לפירוט'}</small>${vw?'</div>':'</button>'}</div>
  ${ui.att?`<h2>דורש תשומת לב</h2>${at.length?`<div class="card list">${rows}</div>`:'<div class="card">הכול תקין, אין התראות פתוחות</div>'}`:''}
- <h2>הצי${vw?'':' <small>(לחיצה על רכב פותחת את כל הפרטים עליו)</small>'}</h2>${cards?`<div class="fleet${vw?' ro':''}">${cards}</div>`:'<div class="card">עוד לא נוספו רכבים</div>'}
- ${D.vehicles.length&&!vw?'<div style="margin-top:14px"><button type="button" class="btn ghost" data-a="report">רשימת רכבים לביקורת (להדפסה ולאקסל)</button></div>':''}`;
+ <h2>הצי <small>(לחיצה על רכב פותחת את כל הפרטים עליו)</small></h2>${cards?`<div class="fleet">${cards}</div>`:'<div class="card">עוד לא נוספו רכבים</div>'}
+ ${D.vehicles.length?'<div style="margin-top:14px"><button type="button" class="btn ghost" data-a="report">רשימת רכבים לביקורת (להדפסה ולאקסל)</button></div>':''}`;
 }
 function ivBox(v){
  const g=D.settings,iv=ivOf(v);
@@ -525,6 +525,23 @@ function vedBox(v){
  ${hasAge()?`<label>נהיגה מגיל (לפי הפוליסה)<input type="number" name="age" min="16" max="99" value="${v.min_driver_age||''}"></label><label>תנאי נהיגה (לפי הפוליסה)<input name="rule" maxlength="80" value="${esc(v.driver_rule||'')}"></label>`:''}
  <p class="note">כדי להסיר תאריך מוחקים אותו ושומרים. מספר רישוי חדש יופיע גם בחשבוניות הבאות שיישלחו להנהלת החשבונות.</p>
  <button class="btn">שמירת פרטי הרכב</button></form></details>`;
+}
+// דף רכב לצפייה בלבד (צופה, או נהג עם הרשאת צפייה בסקירה): בלי טפסים ובלי מסמכים
+function viewVehRO(v){
+ const s=svcStatus(v),dc=docs(v),age=kmAge(v),p=D.profiles.find(x=>x.id===v.driver_id)||null,iv=ivOf(v);
+ const digits=String(v.km).padStart(6,'0').split('').map(c=>`<i>${c}</i>`).join('');
+ const svs=D.services.filter(x=>x.vehicle_id===v.id),yr=new Date().getFullYear(),sum=l=>l.reduce((t,x)=>t+Number(x.cost||0),0);
+ const exs=(D.exp||[]).filter(x=>x.vehicle_id===v.id),exY=expYear(exs,yr),yS=sum(svs.filter(x=>new Date(x.service_date).getFullYear()===yr)),yI=sumA(exY.filter(x=>x.kind==='insurance'),'amount'),yT=sumA(exY.filter(x=>x.kind==='test'),'amount');
+ const stale=!!v.driver_id&&age>=REM_DAYS;
+ return `<button type="button" class="btn ghost sm" data-a="back">‹ חזרה לסקירה</button>
+ <div class="card" style="margin-top:12px"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}${ageTxt(v)?' · <b>'+ageTxt(v)+'</b>':''}</small>${v.driver_rule?`<br><small>תנאי נהיגה לפי הפוליסה: ${esc(v.driver_rule)}</small>`:''}
+ <div class="odo">${digits}<small>ק"מ</small></div>
+ <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}${stale?`<span class="b warn">ק"מ לא עודכן ${age} ימים</span>`:''}</div></div>
+ <div class="card list"><div class="row"><span>נהג</span><span class="tags"><b>${p?esc(p.full_name||''):'לא משויך'}</b>${p&&p.phone?`<a class="btn ghost sm" href="tel:${esc(p.phone)}">התקשרות</a>`:''}</span></div>
+ <div class="row"><span>מרווח טיפול</span><small>כל ${fmt(iv.km)} ק"מ או ${iv.months} חודשים</small></div></div>
+ <div class="stats"><div class="card"><small>הוצאות השנה</small><b>₪${fmt(yS+yI+yT)}</b><small>טיפולים ₪${fmt(yS)}${D.exp!==null?` · ביטוח ₪${fmt(yI)} · טסט ₪${fmt(yT)}`:''}</small></div><div class="card"><small>סך כל ההוצאות</small><b>₪${fmt(sum(svs)+sumA(exs,'amount'))}</b></div></div>
+ ${D.exp!==null?`<h2>ביטוח וטסט</h2>${expList(exs,false,'',true)}`:''}
+ <h2>היסטוריית טיפולים</h2>${svcList(svs,false,'',true)}`;
 }
 function viewVeh(v){
  const s=svcStatus(v),dc=docs(v),age=kmAge(v),p=D.profiles.find(x=>x.id===v.driver_id)||null;
@@ -1576,8 +1593,8 @@ function render(){
  const vw=isViewer(),sa=seesAll(),tabs=m?[['dash','סקירה'],['hist','טיפולים'],['mng','ניהול'],['help','מדריך']]:[];
  $('#tabs').innerHTML=sa?[['mine','הרכבים שלי'],['ov','סקירה']].map(([k,t])=>`<button class="tab ${(ui.dsa||'mine')===k?'on':''}" data-a="dsa" data-v="${k}">${t}</button>`).join(''):tabs.map(([k,t])=>`<button class="tab ${ui.tab===k?'on':''}" data-a="tab" data-v="${k}">${t}</button>`).join('');
  if(ui.vid&&!byId(ui.vid))ui.vid=null;
- if(vw)ui.vid=null;
- $('#view').innerHTML=vw?viewDash():m?(ui.tab==='dash'?(ui.vid?viewVeh(byId(ui.vid)):viewDash()):ui.tab==='hist'?viewHist():ui.tab==='help'?viewHelp():ui.tab==='rep'?viewReport():viewManage()):sa&&ui.dsa==='ov'?viewDash():viewDriver();
+ const roV=()=>ui.tab==='rep'?viewReport():ui.vid?viewVehRO(byId(ui.vid)):viewDash();
+ $('#view').innerHTML=vw?roV():m?(ui.tab==='dash'?(ui.vid?viewVeh(byId(ui.vid)):viewDash()):ui.tab==='hist'?viewHist():ui.tab==='help'?viewHelp():ui.tab==='rep'?viewReport():viewManage()):sa&&ui.dsa==='ov'?roV():viewDriver();
  drawInst();drawPush();
 }
 let vh=false,skipPop=false,vy=0;
@@ -1909,8 +1926,8 @@ document.addEventListener('click',async e=>{
  if(e.target.id==='ed'){$('#ed').classList.remove('on');return}
  const b=e.target.closest('[data-a]');if(!b)return;
  const a=b.dataset.a;
- if(isViewer()&&a!=='attn'&&a!=='out')return;
- if(a==='dsa'){ui.dsa=b.dataset.v;render();window.scrollTo(0,0)}
+ if(isViewer()&&!['attn','out','veh','back','report','repxlsx','repprint','tab'].includes(a))return;
+ if(a==='dsa'){closeVeh();ui.tab='dash';ui.dsa=b.dataset.v;render();window.scrollTo(0,0)}
  if(a==='veh')openVeh(b.dataset.id);
  if(a==='guessper'){
   if(!me||me.role!=='manager')return;
