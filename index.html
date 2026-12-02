@@ -153,6 +153,28 @@ function svcStatus(v){
  if(left<=1000||days<=30)return{lvl:1,txt:`טיפול בעוד ${fmt(left)} ק"מ או ${days} ימים`};
  return{lvl:0,txt:`טיפול בעוד ${fmt(left)} ק"מ`};
 }
+const hasAge=()=>D.vehicles.length>0&&('min_driver_age' in D.vehicles[0]);
+const ageTxt=v=>v.min_driver_age?`נהיגה מגיל ${v.min_driver_age}`:'';
+const polDocs=v=>(D.exp||[]).filter(x=>x.vehicle_id===v.id&&x.kind==='insurance'&&x.invoice_path).sort((a,b)=>String(b.expense_date).localeCompare(String(a.expense_date)));
+async function saveAge(vid,age,rule){
+ if(!hasAge()||(!age&&!rule))return false;
+ const row={};if(age)row.min_driver_age=age;if(rule)row.driver_rule=rule;
+ const{data,error}=await sb.from('vehicles').update(row).eq('id',vid).select('id');
+ if(error||!data||!data.length){console.error(error);return false}
+ return true;
+}
+// קורא את גיל הנהיגה מפוליסות הביטוח ששמורות ברכב, מהחדשה לישנה, עד שנמצא
+async function ageFromPolicies(v){
+ for(const x of polDocs(v)){
+  try{
+   const{data,error}=await sb.storage.from('invoices').download(x.invoice_path);if(error||!data)continue;
+   const raw=await readInvoice(await prepFile(data),'expense');if(!raw)continue;
+   const r=parseDoc(raw,v);
+   if((r.age||r.rule)&&await saveAge(v.id,r.age,r.rule))return r;
+  }catch(e){console.error(e)}
+ }
+ return null;
+}
 function docs(v){
  const o=[];
  [['טסט',v.test_date],['ביטוח',v.insurance_date]].forEach(([n,dt])=>{
@@ -488,6 +510,11 @@ function ivBox(v){
  <label>או כל כמה חודשים<input type="number" name="months" min="1" step="1" value="${v.service_interval_months||''}" placeholder="${g.service_interval_months}"></label>
  <button class="btn">שמירת מרווח</button></form></details>`;
 }
+function ageBox(){
+ const miss=D.vehicles.filter(v=>!v.min_driver_age&&!v.driver_rule),can=miss.filter(v=>polDocs(v).length);
+ if(!miss.length)return '';
+ return `<div class="card"><b>גיל נהיגה לפי הפוליסה</b><br><small>${can.length?`ל-${can.length} רכבים יש פוליסת ביטוח שמורה בלי גיל נהיגה רשום. האתר יקרא את הפוליסות וישמור את הגיל.`:'לרכבים שאין להם גיל נהיגה אין פוליסה שמורה. מעלים פוליסה ב"ביטוח וטסט" בדף הרכב, או מזינים גיל ב"עריכת פרטי הרכב".'}</small>${can.length?'<br><button type="button" class="btn sm" data-a="ageall">קריאת גיל נהיגה מהפוליסות</button>':''}</div>`;
+}
 function vedBox(v){
  return `<details><summary>עריכת פרטי הרכב</summary><form class="form" data-f="vedit" style="padding-bottom:12px"><input type="hidden" name="vid" value="${v.id}">
  <label>מספר רישוי<input name="plate" value="${esc(v.plate)}" required></label>
@@ -495,6 +522,7 @@ function vedBox(v){
  <label>שנה<input type="number" name="year" min="1950" max="2035" value="${v.year||''}"></label>
  <label>תוקף טסט<input type="date" name="test" value="${esc(v.test_date||'')}"></label>
  <label>תוקף ביטוח<input type="date" name="ins" value="${esc(v.insurance_date||'')}"></label>
+ ${hasAge()?`<label>נהיגה מגיל (לפי הפוליסה)<input type="number" name="age" min="16" max="99" value="${v.min_driver_age||''}"></label><label>תנאי נהיגה (לפי הפוליסה)<input name="rule" maxlength="80" value="${esc(v.driver_rule||'')}"></label>`:''}
  <p class="note">כדי להסיר תאריך מוחקים אותו ושומרים. מספר רישוי חדש יופיע גם בחשבוניות הבאות שיישלחו להנהלת החשבונות.</p>
  <button class="btn">שמירת פרטי הרכב</button></form></details>`;
 }
@@ -507,7 +535,7 @@ function viewVeh(v){
  const stale=!!v.driver_id&&age>=REM_DAYS,w=stale&&p&&p.phone?waLink(p.phone,p.full_name||''):'';
  const opts=drvOpts(v.driver_id);
  return `<button type="button" class="btn ghost sm" data-a="back">‹ חזרה לסקירה</button>
- <div class="card" style="margin-top:12px"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}</small>
+ <div class="card" style="margin-top:12px"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}${ageTxt(v)?' · <b>'+ageTxt(v)+'</b>':''}</small>${v.driver_rule?`<br><small>תנאי נהיגה לפי הפוליסה: ${esc(v.driver_rule)}</small>`:''}${hasAge()&&!v.min_driver_age&&!v.driver_rule&&polDocs(v).length?`<br><button type="button" class="btn ghost sm" data-a="ageread" data-id="${v.id}">קריאת גיל נהיגה מהפוליסה</button>`:''}
  <div class="odo">${digits}<small>ק"מ</small></div>
  <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}${stale?`<span class="b warn">ק"מ לא עודכן ${age} ימים</span>`:''}</div></div>
  <div class="card list"><div class="row"><span>נהג</span><select data-assign="${v.id}" aria-label="נהג">${opts}</select></div>${p&&(p.phone||w)?`<div class="row"><span><small>${esc(p.phone||'')}</small></span><span class="tags">${p.phone?`<a class="btn ghost sm" href="tel:${esc(p.phone)}">התקשרות</a>`:''}${w?`<a class="btn sm" href="${w}" target="_blank" rel="noopener">שלח תזכורת לק"מ</a>`:''}</span></div>`:''}</div>
@@ -543,7 +571,7 @@ function viewManage(){
  const bar=`<div class="subtabs">${SUBS.map(([k,t])=>`<button type="button" class="tab ${sub===k?'on':''}" data-a="sub" data-v="${k}">${t}</button>`).join('')}</div>`;
  if(sub==='drv')return bar+`<h2 id="sec-drivers" style="margin-top:0">נהגים</h2><div class="card list">${drivers.map(p=>`<div class="row"><input value="${esc(p.full_name)}" aria-label="שם נהג" placeholder="שם"><input value="${esc(p.phone||'')}" aria-label="טלפון" placeholder="טלפון לוואטסאפ" inputmode="tel"><button class="btn ghost sm" data-a="rename" data-id="${p.id}">שמירה</button></div>`).join('')||'<small>עוד אין נהגים. כדי להוסיף נהג, יוצרים לו משתמש ב-Supabase: Authentication ← Users ← Add user.</small>'}</div>${installBox()}${pushBox()}`;
  if(sub==='set')return bar+`<form id="sec-rules" class="card form" data-f="rules"><h3>כללי תזכורת לטיפול תקופתי</h3><label>כל כמה ק"מ<input type="number" name="km" value="${D.settings.service_interval_km}" min="1000" required></label><label>או כל כמה חודשים<input type="number" name="months" value="${D.settings.service_interval_months}" min="1" required></label><small>זה המרווח לכל הרכבים. לרכב שצריך מרווח אחר: בסקירה לוחצים על הרכב ובשורה "מרווח טיפול" קובעים לו מרווח משלו.</small><button class="btn">עדכון כללים</button></form>${mailBox()}`;
- return bar+`<details id="sec-veh"><summary>הוספת רכב חדש</summary><form class="form" data-f="veh" style="padding-bottom:12px">${D.vehicles.length&&!('license_path' in D.vehicles[0])?'':`<p class="note">מצלמים את רישיון הרכב או בוחרים קובץ (תמונה או PDF), והאתר ממלא לבד מספר רישוי, דגם, שנה ותוקף טסט, ושומר את הרישיון בכרטיס הרכב. תמיד בדקו את הפרטים לפני השמירה. אפשר גם למלא ידנית.</p>
+ return bar+`${hasAge()?ageBox():''}<details id="sec-veh"><summary>הוספת רכב חדש</summary><form class="form" data-f="veh" style="padding-bottom:12px">${D.vehicles.length&&!('license_path' in D.vehicles[0])?'':`<p class="note">מצלמים את רישיון הרכב או בוחרים קובץ (תמונה או PDF), והאתר ממלא לבד מספר רישוי, דגם, שנה ותוקף טסט, ושומר את הרישיון בכרטיס הרכב. תמיד בדקו את הפרטים לפני השמירה. אפשר גם למלא ידנית.</p>
  <label>צילום רישיון הרכב (לא חובה)<input type="file" name="lic" accept="image/*" capture="environment"></label>
  <label>או בחירת קובץ מהמכשיר (תמונה או PDF)<input type="file" name="lic2" accept="image/*,application/pdf,.pdf"></label>
  <div class="docok" hidden></div><div class="docwarn" hidden></div>`}<label>מספר רישוי<input name="plate" required></label><label>דגם<input name="model" required></label><label>שנה<input type="number" name="year" min="1990" max="2035"></label>
@@ -561,7 +589,7 @@ function viewDriver(){
  const many=mine.length>1;
  const pick=many?`<div class="vpick">${mine.map(x=>`<button type="button" class="tab ${x.id===v.id?'on':''}" data-a="dveh" data-id="${x.id}">${vname(x)}</button>`).join('')}</div>`:'';
  const more=many?mine.filter(x=>x.id!==v.id&&kmAge(x)>=REM_DAYS).map(x=>`<div class="card remind"><b>גם ב-${vname(x)} הגיע הזמן לעדכן ק"מ</b><br><button type="button" class="btn sm" data-a="dveh" data-id="${x.id}">מעבר לרכב</button></div>`).join(''):'';
- return `${pick}${age>=REM_DAYS?`<div class="card remind"><b>הגיע הזמן לעדכן ק"מ</b><br><small>עברו ${age} ימים מהעדכון האחרון. אפשר לעדכן בטופס למטה.</small></div>`:''}${more}<div class="card"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}</small>
+ return `${pick}${age>=REM_DAYS?`<div class="card remind"><b>הגיע הזמן לעדכן ק"מ</b><br><small>עברו ${age} ימים מהעדכון האחרון. אפשר לעדכן בטופס למטה.</small></div>`:''}${more}<div class="card"><h3>${vname(v)}</h3><small>שנה ${v.year||'—'} · טסט עד ${fd(v.test_date)} · ביטוח עד ${fd(v.insurance_date)}${ageTxt(v)?' · <b>'+ageTxt(v)+'</b>':''}</small>${v.driver_rule?`<br><small>תנאי נהיגה לפי הפוליסה: ${esc(v.driver_rule)}</small>`:''}${hasAge()&&!v.min_driver_age&&!v.driver_rule&&polDocs(v).length?`<br><button type="button" class="btn ghost sm" data-a="ageread" data-id="${v.id}">קריאת גיל נהיגה מהפוליסה</button>`:''}
  <div class="odo">${digits}<small>ק"מ</small></div>
  <div class="tags"><span class="b ${cls(s.lvl)}">${s.txt}</span>${dc.map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}</div></div>
  <form class="card form" data-f="km"><input type="hidden" name="vid" value="${v.id}"><h3>עדכון קילומטראז'</h3><label>ק"מ נוכחי<input type="number" name="km" min="${v.km}" value="${v.km}" required></label><button class="btn">עדכון ק"מ</button></form>
@@ -677,6 +705,9 @@ returning full_name, role, see_all;`;
   add column if not exists contract_path text,
   add column if not exists contract_at timestamptz;
 update storage.buckets set file_size_limit = 10485760 where id = 'invoices';`;
+ const sqlAge=`alter table public.vehicles
+  add column if not exists min_driver_age int check (min_driver_age between 16 and 99),
+  add column if not exists driver_rule text;`;
  const sqlV=`alter table public.vehicles
   add column if not exists service_interval_km int check (service_interval_km > 0),
   add column if not exists service_interval_months int check (service_interval_months > 0);`;
@@ -1086,7 +1117,7 @@ const EXPENSE_PROMPT = [
   'or an annual vehicle test document (a test station receipt or invoice, an annual licence fee receipt, or the vehicle licence showing its validity date).',
   'It is mostly in Hebrew, may be handwritten, and may show several papers. Dates in Israel are day/month/year.',
   'Answer with ONLY one JSON object and nothing else:',
-  '{"readable": true or false, "kind": "insurance" or "test" or "other" or null, "date": "YYYY-MM-DD" or null, "cost": number or null, "until": "YYYY-MM-DD" or null, "plate": string or null, "issuer": string or null, "summary": string or null}',
+  '{"readable": true or false, "kind": "insurance" or "test" or "other" or null, "date": "YYYY-MM-DD" or null, "cost": number or null, "until": "YYYY-MM-DD" or null, "plate": string or null, "issuer": string or null, "summary": string or null, "min_age": number or null, "driver_rule": string or null}',
   'kind = "insurance" if the document is about vehicle insurance; "test" if it is about the annual test, the licence fee or the vehicle licence validity; otherwise "other".',
   'date = the payment date, or the issue date of the document if no payment date is shown.',
   'cost = the total amount actually paid in NIS including VAT, as a plain number. For insurance use the total premium for the whole period unless the document is clearly a receipt for one instalment, then use that instalment. Use null if no amount is shown.',
@@ -1094,6 +1125,8 @@ const EXPENSE_PROMPT = [
   'plate = the vehicle license plate digits only, only if a vehicle number is written, otherwise null.',
   'issuer = the insurance company, test station or business name.',
   'summary = a short description in Hebrew, at most 60 characters, for example the insurance type (ביטוח מקיף, ביטוח חובה) or the kind of test document, or null.',
+  'min_age = only for an insurance policy: the minimum age of a driver who is allowed to drive the vehicle under this policy, as a whole number (for example from the text נהג מגיל 24 ומעלה, or גיל הנהג הצעיר ביותר 21). If the policy clearly allows any driver of any age, use 17. Otherwise null.',
+  'driver_rule = only for an insurance policy: who may drive, in Hebrew, at most 60 characters, for example כל נהג מגיל 24 ומעלה, ותק שנתיים or נהגים נקובים בלבד. Otherwise null.',
   'Inside string values never use the double-quote character (write בע״מ with the Hebrew gershayim mark, not a plain quote). Do not use code fences.',
   'Never guess. Use null for anything that is missing or unclear.',
   'If the file is not a vehicle insurance or test document, answer {"readable": false}.',
@@ -1495,6 +1528,11 @@ function doPost(e) {
  <li>לצפייה לוחצים "צפייה". כשמקבלים חוזה חדש לוחצים "החלפה", והקובץ הקודם נמחק. "מחיקה" מסירה את החוזה מהרכב.</li>
  <li>החוזה נשמר בנפרד מקובצי הנהגים ומוצג רק למנהל.</li>
  <li>אם ההעלאה נכשלת על קובץ PDF: בודקים שהורצה גם הפקודה של קובצי PDF (במדריך, תחת "קריאת חשבוניות אוטומטית").</li></ol></details>
+ <details><summary>גיל נהיגה לפי הפוליסה</summary><ol>
+ <li>פעם אחת בלבד: ב-SQL Editor מריצים את הקטע הבא. הוא מוסיף לכל רכב מקום לגיל הנהיגה ולתנאי הנהיגה מהפוליסה. ${sqlL}${pre(sqlAge)}</li>
+ <li>מעדכנים את הפונקציה swift-handler בקוד החדש (בהמשך המדריך, תחת "קוד הפונקציה"), כדי שתדע לקרוא את גיל הנהיגה מהפוליסה.</li>
+ <li>ב-ניהול ← רכבים לוחצים "קריאת גיל נהיגה מהפוליסות". האתר קורא את פוליסות הביטוח שכבר הועלו ושומר בכל רכב מאיזה גיל מותר לנהוג בו.</li>
+ <li>הגיל מוצג בראש דף הרכב, ליד הטסט והביטוח. אפשר לתקן אותו ב"עריכת פרטי הרכב". פוליסה חדשה שמעלים מעדכנת אותו לבד.</li></ol></details>
  <details><summary>גיבוי נתונים ידני</summary><ol>
  <li>ב-SQL Editor מריצים select * from services; (וכך גם vehicles, km_updates, profiles). ${sqlL}</li>
  <li>בתוצאות לוחצים Export ← CSV ושומרים את הקובץ.</li>
@@ -1621,7 +1659,9 @@ function parseDoc(d,v){
   if(/^\d{4}-\d{2}-\d{2}$/.test(d.until)&&Date.parse(d.until)&&d.until>=lo&&d.until<=hi)until=d.until;else untilBad=true;
  }
  const note=[b.garage,d.summary?String(d.summary).trim():''].filter(Boolean).join(' · ').slice(0,80);
- return{kind,date:b.date,dateBad:b.dateBad,cost:b.cost,until,untilBad,note,plate:b.plate,plateBad:b.plateBad};
+ let age=Math.round(Number(d.min_age));if(!Number.isFinite(age)||age<16||age>99)age=null;
+ const rule=d.driver_rule?String(d.driver_rule).trim().slice(0,80):'';
+ return{kind,date:b.date,dateBad:b.dateBad,cost:b.cost,until,untilBad,note,plate:b.plate,plateBad:b.plateBad,age,rule};
 }
 function svcManual(f,r,msg){
  const m=f.querySelector('.manual');if(!m)return;
@@ -1698,7 +1738,9 @@ const H={
   if(!plate||!model)return[0,'צריך למלא מספר רישוי ודגם'];
   const year=num(o.year);
   if(year!=null&&(!Number.isInteger(year)||year<1950||year>2035))return[0,'השנה לא תקינה'];
-  const{data,error}=await sb.from('vehicles').update({plate,model,year,test_date:o.test||null,insurance_date:o.ins||null}).eq('id',o.vid).select('id');
+  const row={plate,model,year,test_date:o.test||null,insurance_date:o.ins||null};
+  if(hasAge()){const age=num(o.age);if(age!=null&&(!Number.isInteger(age)||age<16||age>99))return[0,'גיל הנהיגה צריך להיות בין 16 ל-99'];row.min_driver_age=age;row.driver_rule=(o.rule||'').trim()||null}
+  const{data,error}=await sb.from('vehicles').update(row).eq('id',o.vid).select('id');
   if(error)return res(error,'');
   if(!data||!data.length)return[0,'השינוי לא נשמר. ייתכן שחסרה הרשאה במסד הנתונים'];
   return[1,'פרטי הרכב עודכנו']
@@ -1732,6 +1774,7 @@ const H={
   if(path)row.invoice_path=path;
   const{error}=await sb.from('vehicle_expenses').insert(row);
   if(error){if(path)sb.storage.from('invoices').remove([path]).catch(()=>{});return expErr(error)}
+  if(o.kind==='insurance'&&f&&f._drv)await saveAge(o.vid,f._drv.age,f._drv.rule);
   if(o.until){
    const{data,error:e2}=await sb.from('vehicles').update(o.kind==='insurance'?{insurance_date:o.until}:{test_date:o.until}).eq('id',o.vid).select('id');
    if(e2||!data||!data.length){console.error(e2);return[1,'התשלום נשמר, אבל התוקף של הרכב לא התעדכן. אפשר לעדכן אותו ב"עריכת פרטי הרכב"']}
@@ -1850,6 +1893,15 @@ document.addEventListener('click',async e=>{
   b.disabled=true;const{data,error}=await sb.functions.invoke(FN_PUSH,{body:{mode:'now'}});b.disabled=false;
   if(error||!data||!data.ok){toast(PUSH_SETUP,4000);return}
   toast(data.drivers===0?'כל הנהגים עדכנו ק"מ, אין למי לשלוח':`נשלחו ${data.sent} התראות. בלי התראות פעילות: ${data.noPush.length?data.noPush.join(', '):'אין'}`,6000);
+ }
+ if(a==='ageread'||a==='ageall'){
+  const vs=a==='ageread'?[byId(b.dataset.id)].filter(Boolean):D.vehicles.filter(v=>!v.min_driver_age&&!v.driver_rule&&polDocs(v).length);
+  b.disabled=true;let ok=0;const t0=b.textContent;
+  for(let i=0;i<vs.length;i++){b.textContent=`קורא פוליסה ${i+1} מתוך ${vs.length}...`;if(await ageFromPolicies(vs[i]))ok++}
+  b.disabled=false;b.textContent=t0;
+  toast(ok?`נשמר גיל נהיגה ל-${ok} מתוך ${vs.length} רכבים`:'לא נמצא גיל נהיגה בפוליסות. בדקו שהפונקציה עודכנה (מדריך ← "גיל נהיגה לפי הפוליסה"), או הזינו גיל ב"עריכת פרטי הרכב".');
+  if(ok){await load(me.id);render()}
+  return;
  }
  if(a==='pgadd'){const f=b.closest('form');f.elements.receipt.click();return}
  if(a==='pgclr'){const f=b.closest('form');f._pages=[];f._pgNew=false;drawPages(f);return}
@@ -2001,6 +2053,7 @@ async function docRun(f,get,src){
  if(f._rt!==tok)return;
  if(!raw){done(lic?'לא הצלחנו לקרוא את תמונת הרישיון. אפשר למלא את הפרטים ידנית, או לצלם מסמך.':'לא הצלחנו לקרוא את המסמך. המסמך יישמר עם התשלום, ואפשר למלא את הפרטים ידנית.',1);return}
  const r=parseDoc(raw,v);
+ f._drv=r.kind==='insurance'&&(r.age||r.rule)?{age:r.age,rule:r.rule}:null;
  if(r.kind)f.elements.kind.value=r.kind;
  if(r.date)f.elements.date.value=r.date;
  if(r.cost!=null)f.elements.amount.value=r.cost;
@@ -2012,7 +2065,7 @@ async function docRun(f,get,src){
  if(r.cost==null&&!lic)w.push('לא מצאנו סכום. השלימו אותו.');
  if(r.dateBad)w.push('תאריך התשלום לא ברור. בדקו אותו.');
  if(r.untilBad)w.push('תאריך התוקף לא ברור. בדקו אותו.');
- const got=[r.kind?EXP[r.kind]:'',r.cost!=null?'₪'+fmt(r.cost):'',r.until?'תוקף עד '+fd(r.until):''].filter(Boolean).join(' · ');
+ const got=[r.kind?EXP[r.kind]:'',r.cost!=null?'₪'+fmt(r.cost):'',r.until?'תוקף עד '+fd(r.until):'',f._drv&&f._drv.age?'נהיגה מגיל '+f._drv.age:''].filter(Boolean).join(' · ');
  const miss=lic&&r.cost==null?' הסכום לא מופיע ברישיון, השלימו אותו.':'';
  const from=lic?'מרישיון הרכב':'את המסמך';
  if(w.length)done((got?'קראנו'+(lic?' מרישיון הרכב':'')+': '+got+'. ':'')+w.join(' ')+miss,1);
