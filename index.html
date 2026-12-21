@@ -236,8 +236,15 @@ async function track(uid,force){
 }
 const FN_PUSH='swift-handler';
 // הודעה למנהלים אחרי ששמרנו עדכון של נהג. לא מחכים לתשובה ושגיאה לא מפריעה לנהג
-function notifyMgr(kind,vid){
- try{if(!me||me.role!=='driver'||!vid)return;Promise.resolve(sb.functions.invoke(FN_PUSH,{body:{mode:'notify',kind,vid}})).catch(e=>console.warn('notify',e))}catch(e){console.warn('notify',e)}
+// keepalive: הבקשה ממשיכה גם אם הנהג סוגר את האפליקציה מיד אחרי השמירה. נכשלה? עוד שני ניסיונות (השרת מקבל עד 5 דקות אחרי השמירה)
+async function notifyMgr(kind,vid,n=0){
+ try{
+  if(!me||me.role!=='driver'||!vid)return;
+  const{data}=await sb.auth.getSession(),tok=data&&data.session&&data.session.access_token;if(!tok)return;
+  const r=await fetch(`${SB_URL}/functions/v1/${FN_PUSH}`,{method:'POST',keepalive:true,headers:{'Content-Type':'application/json',apikey:SB_KEY,Authorization:'Bearer '+tok},body:JSON.stringify({mode:'notify',kind,vid})});
+  if(r.ok||(r.status>=400&&r.status<500))return;
+  throw new Error('status '+r.status);
+ }catch(e){console.warn('notify',e);if(n<2)setTimeout(()=>notifyMgr(kind,vid,n+1),n?30000:5000)}
 }
 const PUSH_OK=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
 const key2buf=k=>Uint8Array.from(atob((k+'='.repeat((4-k.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
