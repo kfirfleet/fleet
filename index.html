@@ -1966,7 +1966,13 @@ const H={
  async kmfix(o){
   const v=byId(o.vid),k=+o.km;if(!v)return[0,'הרכב לא נמצא'];
   if(!Number.isFinite(k)||k<0)return[0,'הקילומטראז\' לא תקין'];
-  const{error}=await sb.from('vehicles').update({km:k}).eq('id',o.vid);return res(error,'הק"מ עודכן')
+  const{error}=await sb.from('vehicles').update({km:k}).eq('id',o.vid);if(error)return res(error);
+  // רכב שהמנהל נוהג בו: זה גם העדכון החודשי שלו, ולכן נרשם ב-km_updates. תיקון לרכב של נהג אחר, או הורדת ק"מ, לא נחשבים עדכון
+  if(me&&v.driver_id===me.id&&k>=v.km){
+   const{error:ke}=await sb.from('km_updates').insert({vehicle_id:v.id,km:k});
+   if(ke){console.error(ke);return[1,'הק"מ עודכן, אבל לא נרשם ברשימת "מי עדכן ק"מ"']}
+  }
+  return[1,'הק"מ עודכן']
  },
  async mail(o){
   const e=(o.email||'').trim();
