@@ -501,6 +501,36 @@ function viewReport(){
  ${rows.length?`<div class="card scroll"><table class="rep"><tr>${REPH.map(h=>`<th>${esc(h)}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td${c.l?` class="l${c.l}"`:''}>${esc(c.s)}</td>`).join('')}</tr>`).join('')}</table></div>`:'<div class="card">עוד לא נוספו רכבים</div>'}
  <p class="note noprint">הקובץ נפתח באקסל כרגיל. להדפסה או לשמירה כ-PDF לוחצים על הכפתור השני ובוחרים "שמירה כ-PDF" כיעד ההדפסה.</p>`;
 }
+// ---------- מי עדכן ק"מ: כל הנהגים לפי חודש קלנדרי (למנהל בלבד) ----------
+// עדכון = עדכון ק"מ או רישום טיפול, כמו ב-kmAge, אבל בלי תאריך הוספת הרכב (מי שלא עדכן אף פעם מסומן ככה)
+const HEM=['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+function kmuMonth(back){
+ const n=new Date(),a=new Date(n.getFullYear(),n.getMonth()-back,1),z=new Date(n.getFullYear(),n.getMonth()-back+1,1);
+ return{a:+a,z:+z,name:HEM[a.getMonth()]};
+}
+function kmuRows(back){
+ const M=kmuMonth(back);
+ return D.profiles.map(p=>{
+  const cars=D.vehicles.filter(v=>v.driver_id===p.id&&!(v.created_at&&+new Date(v.created_at)>=M.z)).map(v=>{
+   const ev=[...(D.kmu||[]).filter(u=>u.vehicle_id===v.id).map(u=>({t:+new Date(u.created_at)})),...D.services.filter(x=>x.vehicle_id===v.id&&x.created_at).map(x=>({t:+new Date(x.created_at),svc:true}))].sort((x,y)=>y.t-x.t);
+   return{v,last:ev[0]||null,ok:ev.some(e=>e.t>=M.a&&e.t<M.z)};
+  });
+  return{p,cars,ok:cars.every(c=>c.ok),old:Math.min(...cars.map(c=>c.last?c.last.t:0))};
+ }).filter(x=>x.cars.length).sort((x,y)=>x.old-y.old||String(x.p.full_name||'').localeCompare(String(y.p.full_name||''),'he'));
+}
+function viewKmu(){
+ const back=ui.kmb?1:0,M=kmuMonth(back),all=kmuRows(back),no=all.filter(x=>!x.ok),yes=all.filter(x=>x.ok);
+ const ago=t=>{const a=new Date(t),b=new Date();a.setHours(0,0,0,0);b.setHours(0,0,0,0);const d=Math.round((b-a)/DAY);return d<=0?'היום':d===1?'אתמול':`לפני ${d} ימים`};
+ const row=x=>{
+  const w=!x.ok&&!back&&x.p.id!==me.id&&x.p.phone?waLink(x.p.phone,x.p.full_name||''):'';
+  return `<div class="row"><span><b>${esc(x.p.full_name||'ללא שם')}</b>${x.p.role==='manager'?' <small>(מנהל)</small>':''}${x.cars.map(c=>`<br><small>${vname(c.v)}${x.cars.length>1?(c.ok?' · <b>עודכן</b>':' · <b>לא עודכן</b>'):''}<br>${c.last?`עדכון אחרון: ${dmy(new Date(c.last.t).toISOString())} (${ago(c.last.t)}${c.last.svc?', ברישום טיפול':''})`:'עוד לא עודכן אף פעם'}</small>`).join('')}</span><span class="tags"><span class="b ${x.ok?'ok':'warn'}">${x.ok?'עודכן':x.cars.some(c=>c.ok)?'עודכן חלקית':'לא עודכן'}</span>${w?`<a class="btn sm" href="${w}" target="_blank" rel="noopener">שלח תזכורת</a>`:''}</span></div>`};
+ return `<button type="button" class="btn ghost sm" data-a="tab" data-v="dash">‹ חזרה לסקירה</button>
+ <h2>מי עדכן ק"מ</h2>
+ <div class="subtabs">${[0,1].map(i=>`<button type="button" class="tab ${i===back?'on':''}" data-a="kmb" data-v="${i}">${i?'חודש קודם':'החודש'} (${kmuMonth(i).name})</button>`).join('')}</div>
+ ${all.length?`<h2>לא עדכנו ב${M.name} (${no.length})</h2><div class="card list">${no.map(row).join('')||'<div class="row">כולם עדכנו</div>'}</div>
+ <h2>עדכנו ב${M.name} (${yes.length})</h2><div class="card list">${yes.map(row).join('')||'<div class="row">עוד אף אחד לא עדכן</div>'}</div>`:'<div class="card">אין נהגים שמשויכים לרכב</div>'}
+ <p class="note">גם רישום טיפול נחשב עדכון. נהג עם כמה רכבים נחשב כמי שעדכן רק אחרי שכל הרכבים שלו עודכנו. נהגים בלי רכב לא מופיעים.</p>`;
+}
 function viewDash(){
  const at=attention(),yr=new Date().getFullYear();
  const gN=guessPeriods().length,yE=expYear(D.exp||[],yr),yS=sumA(ySvcs(yr),'cost'),yI=sumA(yE.filter(x=>x.kind==='insurance'),'amount'),yT=sumA(yE.filter(x=>x.kind==='test'),'amount'),cost=yS+sumA(yE,'amount');
@@ -509,7 +539,7 @@ function viewDash(){
   const p=dr(x.v.driver_id),w=!vw&&x.stale&&p.phone?waLink(p.phone,p.full_name||''):'';
   return `<div class="row"><button type="button" class="rowlink" data-a="veh" data-id="${x.v.id}"><b>${vname(x.v)}</b><small>${drv(x.v.driver_id)}</small></button><span class="tags">${x.items.map(i=>`<span class="b ${cls(i.lvl)}">${i.txt}</span>`).join('')}${w?`<a class="btn sm" href="${w}" target="_blank" rel="noopener">שלח תזכורת</a>`:''}</span></div>`}).join('');
  const cards=D.vehicles.map(v=>{const s=svcStatus(v);return `<button type="button" class="card vcard" data-a="veh" data-id="${v.id}"><b>${esc(v.model)}</b><small>${esc(v.plate)}</small><small>${drv(v.driver_id)}</small><span class="vkm">${fmt(v.km)} ${U(v)}</span><span class="tags"><span class="b ${cls(s.lvl)}">${s.short||s.txt}</span>${docs(v).map(x=>`<span class="b ${cls(x.lvl)}">${x.txt}</span>`).join('')}</span></button>`}).join('');
- return `<div class="stats"><div class="card"><small>כלי רכב</small><b>${D.vehicles.length}</b></div><button type="button" class="card stat-link" data-a="attn" aria-expanded="${ui.att?'true':'false'}"><small>דורשים תשומת לב</small><b>${at.length}</b><small>${ui.att?'לחיצה לסגירה':'לחיצה לפתיחה'}</small></button>${vw?'<div class="card" style="grid-column:1/-1">':'<button type="button" class="card stat-link" data-a="costyear" style="grid-column:1/-1">'}<small>הוצאות השנה</small><b>₪${fmt(cost)}</b><small>טיפולים ₪${fmt(yS)}${D.exp!==null?` · ביטוח ₪${fmt(yI)} · טסט ₪${fmt(yT)}`:''}${gN&&!vw?`<br>${gN===1?'תשלום אחד ממתין':gN+' תשלומים ממתינים'} לבדיקה`:''}${vw?'':'<br>לחיצה לפירוט'}</small>${vw?'</div>':'</button>'}</div>
+ return `<div class="stats"><div class="card"><small>כלי רכב</small><b>${D.vehicles.length}</b></div><button type="button" class="card stat-link" data-a="attn" aria-expanded="${ui.att?'true':'false'}"><small>דורשים תשומת לב</small><b>${at.length}</b><small>${ui.att?'לחיצה לסגירה':'לחיצה לפתיחה'}</small></button>${vw?'<div class="card" style="grid-column:1/-1">':'<button type="button" class="card stat-link" data-a="costyear" style="grid-column:1/-1">'}<small>הוצאות השנה</small><b>₪${fmt(cost)}</b><small>טיפולים ₪${fmt(yS)}${D.exp!==null?` · ביטוח ₪${fmt(yI)} · טסט ₪${fmt(yT)}`:''}${gN&&!vw?`<br>${gN===1?'תשלום אחד ממתין':gN+' תשלומים ממתינים'} לבדיקה`:''}${vw?'':'<br>לחיצה לפירוט'}</small>${vw?'</div>':'</button>'}${vw?'':(k=>k.length?`<button type="button" class="card stat-link" data-a="kmu" style="grid-column:1/-1"><small>עדכנו ק"מ ב${kmuMonth(0).name}</small><b>${k.filter(x=>x.ok).length} מתוך ${k.length}</b><small>לחיצה לרשימת הנהגים: מי עדכן ומי לא</small></button>`:'')(kmuRows(0))}</div>
  ${ui.att?`<h2>דורש תשומת לב</h2>${at.length?`<div class="card list">${rows}</div>`:'<div class="card">הכול תקין, אין התראות פתוחות</div>'}`:''}
  <h2>הצי <small>(לחיצה על רכב פותחת את כל הפרטים עליו)</small></h2>${cards?`<div class="fleet">${cards}</div>`:'<div class="card">עוד לא נוספו רכבים</div>'}
  ${D.vehicles.length?'<div style="margin-top:14px"><button type="button" class="btn ghost" data-a="report">רשימת רכבים לביקורת (להדפסה ולאקסל)</button></div>':''}`;
@@ -1508,6 +1538,10 @@ function doPost(e) {
  <details><summary>איפוס סיסמה למשתמש</summary><ol>
  <li>ב-SQL Editor מחליפים את NEW_PASSWORD ואת האימייל (באותיות קטנות, גרשיים נשארים) ומריצים. את הסיסמה לא שומרים בשאילתה. ${sqlL}${pre(sql2)}</li>
  <li>סיסמת החשבון ב-Supabase עצמו מאפסים במסך הכניסה שלו, ב"שכחת סיסמה".</li></ol></details>
+ <details><summary>מי עדכן ק"מ ומי לא</summary><ol>
+ <li>בסקירה לוחצים על הכרטיס "עדכנו ק"מ". נפתחת רשימה של כל הנהגים: מי עדכן החודש, מי לא, ומתי היה העדכון האחרון.</li>
+ <li>ליד מי שלא עדכן יש כפתור "שלח תזכורת" לוואטסאפ. אם אין כפתור, חסר לנהג מספר טלפון. ${go('mng','sec-drivers','מעבר לנהגים')}</li>
+ <li>בתחילת חודש כמעט כולם מופיעים כ"לא עודכן". כדי לראות את החודש שנגמר לוחצים "חודש קודם".</li></ol></details>
  <details><summary>תזכורות ק"מ חודשיות</summary><ol>
  <li>בסקירה, בקטע "דורש תשומת לב", מופיע "ק"מ לא עודכן X ימים" ליד רכבים שהנהג שלהם לא עדכן 30 יום, עם כפתור "שלח תזכורת" לוואטסאפ. ${go('dash',null,'מעבר לסקירה')}</li>
  <li>כפתור "שלח תזכורת" פותח וואטסאפ מוכן. לשם כך צריך מספר טלפון לנהג ב-ניהול ← נהגים. ${go('mng','sec-drivers','מעבר לנהגים')}</li></ol></details>
@@ -1621,7 +1655,7 @@ function render(){
  $('#tabs').innerHTML=sa?[['mine','הרכבים שלי'],['ov','סקירה']].map(([k,t])=>`<button class="tab ${(ui.dsa||'mine')===k?'on':''}" data-a="dsa" data-v="${k}">${t}</button>`).join(''):tabs.map(([k,t])=>`<button class="tab ${ui.tab===k?'on':''}" data-a="tab" data-v="${k}">${t}</button>`).join('');
  if(ui.vid&&!byId(ui.vid))ui.vid=null;
  const roV=()=>ui.tab==='rep'?viewReport():ui.vid?viewVehRO(byId(ui.vid)):viewDash();
- $('#view').innerHTML=vw?roV():m?(ui.tab==='dash'?(ui.vid?viewVeh(byId(ui.vid)):viewDash()):ui.tab==='hist'?viewHist():ui.tab==='help'?viewHelp():ui.tab==='rep'?viewReport():viewManage()):sa&&ui.dsa==='ov'?roV():viewDriver();
+ $('#view').innerHTML=vw?roV():m?(ui.tab==='dash'?(ui.vid?viewVeh(byId(ui.vid)):viewDash()):ui.tab==='hist'?viewHist():ui.tab==='help'?viewHelp():ui.tab==='rep'?viewReport():ui.tab==='kmu'?viewKmu():viewManage()):sa&&ui.dsa==='ov'?roV():viewDriver();
  drawInst();drawPush();
 }
 let vh=false,skipPop=false,vy=0;
@@ -1984,6 +2018,8 @@ document.addEventListener('click',async e=>{
  if(a==='tab'){closeVeh();ui.tab=b.dataset.v;ui.year=null;const to=b.dataset.to;if(b.dataset.v==='mng'&&SUBOF[to])ui.sub=SUBOF[to];render();const t=to&&document.getElementById(to);if(t){const d=t.tagName==='DETAILS'?t:t.closest('details');if(d)d.open=true;t.scrollIntoView()}else window.scrollTo(0,0)}
  if(a==='sub'){ui.sub=b.dataset.v;render();window.scrollTo(0,0)}
  if(a==='report'){ui.tab='rep';render();window.scrollTo(0,0)}
+ if(a==='kmu'){ui.tab='kmu';ui.kmb=0;render();window.scrollTo(0,0)}
+ if(a==='kmb'){ui.kmb=+b.dataset.v;render();window.scrollTo(0,0)}
  if(a==='repxlsx'){const blob=repXlsx(),u=URL.createObjectURL(blob),l=document.createElement('a');l.href=u;l.download='vehicles-'+today()+'.xlsx';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}
  if(a==='repprint')window.print();
  if(a==='attn'){ui.att=!ui.att;render()}
